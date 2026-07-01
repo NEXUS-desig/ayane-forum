@@ -1,0 +1,15 @@
+# 二进制
+forum.exe
+forum
+*.exe
+
+# 配置（含密码，不入库）
+config.yaml
+
+# 日志
+logs/
+
+# IDE
+.idea/
+.vscode/
+*.swp
