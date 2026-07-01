@@ -3,12 +3,14 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { postApi } from '../api/post'
 import { commentApi } from '../api/comment'
+import { interactionApi } from '../api/interaction'
 import { useAuthStore } from '../stores/authStore'
 import type { Post, Comment } from '../types'
 import Markdown from '../components/common/Markdown'
 import Loading from '../components/common/Loading'
 import Empty from '../components/common/Empty'
 import Pagination from '../components/common/Pagination'
+import InteractionBar from '../components/post/InteractionBar'
 import { formatTime, formatRelative, formatCount } from '../utils/format'
 
 const PAGE_SIZE = 20
@@ -106,6 +108,11 @@ export default function PostDetail() {
     }
   }
 
+  // 互动条更新：合并到 post state
+  function handleInteractionChange(patch: Partial<Post>) {
+    setPost((p) => (p ? { ...p, ...patch } : p))
+  }
+
   if (!isAuthed) {
     return (
       <div className="card p-8 text-center text-[var(--color-text-muted)]">
@@ -166,6 +173,13 @@ export default function PostDetail() {
           )}
         </div>
         <Markdown content={post.content} />
+        {/* 互动条 */}
+        <div className="mt-6 pt-4 border-t border-[var(--color-border)] flex items-center justify-between flex-wrap gap-3">
+          <InteractionBar post={post} onChange={handleInteractionChange} />
+          <div className="text-xs text-[var(--color-text-muted)]">
+            👁 {formatCount(post.view_count)} · 💬 {formatCount(post.reply_count)}
+          </div>
+        </div>
       </article>
 
       {/* 评论区 */}
@@ -265,6 +279,10 @@ function CommentItem({
   const [replies, setReplies] = useState<Comment[] | null>(null)
   const [showReplies, setShowReplies] = useState(false)
   const [replyTotal, setReplyTotal] = useState(0)
+  // 本地维护点赞状态（乐观更新）
+  const [liked, setLiked] = useState(!!comment.liked)
+  const [likeCount, setLikeCount] = useState(comment.like_count)
+  const [likeBusy, setLikeBusy] = useState(false)
 
   async function loadReplies() {
     try {
@@ -274,6 +292,24 @@ function CommentItem({
       setShowReplies(true)
     } catch {
       /* 拦截器已处理 */
+    }
+  }
+
+  async function toggleLike() {
+    if (likeBusy) return
+    const was = liked
+    setLikeBusy(true)
+    setLiked(!was)
+    setLikeCount((c) => Math.max(0, c + (was ? -1 : 1)))
+    try {
+      if (was) await interactionApi.unlikeComment(comment.id)
+      else await interactionApi.likeComment(comment.id)
+    } catch {
+      setLiked(was)
+      setLikeCount((c) => Math.max(0, c + (was ? 1 : -1)))
+      toast.error('操作失败')
+    } finally {
+      setLikeBusy(false)
     }
   }
 
@@ -293,6 +329,13 @@ function CommentItem({
       </div>
       <div className="flex items-center gap-3 text-xs text-[var(--color-text-muted)]">
         <button onClick={onReply} className="hover:text-[var(--color-primary-glow)]">回复</button>
+        <button
+          onClick={toggleLike}
+          disabled={likeBusy}
+          className={liked ? 'text-[var(--color-danger)]' : 'hover:text-[var(--color-danger)]'}
+        >
+          {liked ? '❤️' : '🤍'} {likeCount > 0 ? formatCount(likeCount) : ''}
+        </button>
         {canDelete && (
           <button onClick={onDelete} className="hover:text-[var(--color-danger)]">删除</button>
         )}
