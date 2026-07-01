@@ -1,0 +1,202 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+
+	"forum/internal/model"
+	"forum/internal/repository"
+	apperr "forum/pkg/errors"
+)
+
+// PostService 帖子服务接口
+type PostService interface {
+	Create(ctx context.Context, userID, catID uint64, title, content string) (*model.Post, error)
+	Update(ctx context.Context, userID, postID uint64, title, content string) error
+	Delete(ctx context.Context, userID, postID uint64) error
+	Get(ctx context.Context, postID uint64, viewerID uint64) (*model.Post, error)
+	ListByCategory(ctx context.Context, catID uint64, page, size int) ([]*model.Post, int64, error)
+	ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error)
+	UpdateStatus(ctx context.Context, operatorID, postID uint64, status int8) error
+}
+
+type postService struct {
+	db       *gorm.DB
+	postRepo repository.PostRepository
+	catRepo  repository.CategoryRepository
+	userRepo repository.UserRepository
+	rdb      *redis.Client
+	logger   *slog.Logger
+}
+
+// NewPostService 创建帖子服务
+func NewPostService(db *gorm.DB, postRepo repository.PostRepository, catRepo repository.CategoryRepository, userRepo repository.UserRepository, rdb *redis.Client) PostService {
+	return &postService{
+		db:       db,
+		postRepo: postRepo,
+		catRepo:  catRepo,
+		userRepo: userRepo,
+		rdb:      rdb,
+		logger:   slog.Default(),
+	}
+}
+
+func (s *postService) Create(ctx context.Context, userID, catID uint64, title, content string) (*model.Post, error) {
+	if title == "" || content == "" {
+		return nil, apperr.ErrBadRequest
+	}
+	// 校验版块存在
+	cat, err := s.catRepo.GetByID(ctx, catID)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	if cat == nil {
+		return nil, apperr.New(40401, 404, "版块不存在")
+	}
+
+	var post *model.Post
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		p := &model.Post{
+			CategoryID:  catID,
+			UserID:      userID,
+			Title:       title,
+			Content:     content,
+			LastReplyAt: time.Now(),
+		}
+		if err := s.postRepo.Create(ctx, tx, p); err != nil {
+			return err
+		}
+		if err := s.catRepo.IncrementCount(ctx, tx, catID, 1); err != nil {
+			return err
+		}
+		if err := s.userRepo.IncrementCount(ctx, tx, userID, "post_count", 1); err != nil {
+			return err
+		}
+		post = p
+		return nil
+	})
+	if err != nil {
+		s.logger.Error("create post tx failed", "error", err)
+		return nil, apperr.ErrInternal
+	}
+	return post, nil
+}
+
+func (s *postService) Update(ctx context.Context, userID, postID uint64, title, content string) error {
+	if title == "" || content == "" {
+		return apperr.ErrBadRequest
+	}
+	p, err := s.postRepo.GetByID(ctx, postID)
+	if err != nil {
+		return apperr.ErrInternal
+	}
+	if p == nil {
+		return apperr.ErrNotFound
+	}
+	if p.UserID != userID {
+		return apperr.ErrForbidden
+	}
+	return s.postRepo.Update(ctx, postID, title, content)
+}
+
+func (s *postService) Delete(ctx context.Context, userID, postID uint64) error {
+	p, err := s.postRepo.GetByID(ctx, postID)
+	if err != nil {
+		return apperr.ErrInternal
+	}
+	if p == nil {
+		return apperr.ErrNotFound
+	}
+	// 作者或管理员可删
+	if p.UserID != userID {
+		user, err := s.userRepo.GetByID(ctx, userID)
+		if err != nil {
+			return apperr.ErrInternal
+		}
+		if user == nil || user.Role < model.RoleAdmin {
+			return apperr.ErrForbidden
+		}
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.postRepo.Delete(ctx, postID); err != nil {
+			return err
+		}
+		// 版块和用户计数 -1
+		_ = s.catRepo.IncrementCount(ctx, tx, p.CategoryID, -1)
+		_ = s.userRepo.IncrementCount(ctx, tx, p.UserID, "post_count", -1)
+		return nil
+	})
+}
+
+func (s *postService) Get(ctx context.Context, postID uint64, viewerID uint64) (*model.Post, error) {
+	p, err := s.postRepo.GetByID(ctx, postID)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	if p == nil {
+		return nil, apperr.ErrNotFound
+	}
+	// 浏览计数：Redis 限流，5 分钟内同一用户重复访问只计一次
+	if viewerID > 0 {
+		go s.incrementView(context.Background(), postID, viewerID)
+	}
+	return p, nil
+}
+
+func (s *postService) incrementView(ctx context.Context, postID, userID uint64) {
+	key := viewLockKey(userID, postID)
+	set, err := s.rdb.SetNX(ctx, key, 1, 5*time.Minute).Result()
+	if err != nil {
+		s.logger.Warn("view lock failed", "error", err)
+		return
+	}
+	if !set {
+		return // 已锁，不计
+	}
+	if err := s.postRepo.IncrementCount(ctx, nil, postID, "view_count", 1); err != nil {
+		s.logger.Warn("increment view_count failed", "error", err)
+	}
+}
+
+func viewLockKey(userID, postID uint64) string {
+	return fmt.Sprintf("view_lock:%d:%d", userID, postID)
+}
+
+func (s *postService) ListByCategory(ctx context.Context, catID uint64, page, size int) ([]*model.Post, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 50 {
+		size = 20
+	}
+	return s.postRepo.ListByCategory(ctx, catID, page, size)
+}
+
+func (s *postService) ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 50 {
+		size = 20
+	}
+	return s.postRepo.ListByUser(ctx, userID, page, size)
+}
+
+func (s *postService) UpdateStatus(ctx context.Context, operatorID, postID uint64, status int8) error {
+	user, err := s.userRepo.GetByID(ctx, operatorID)
+	if err != nil {
+		return apperr.ErrInternal
+	}
+	if user == nil || user.Role < model.RoleMod {
+		return apperr.ErrForbidden
+	}
+	if status < model.PostStatusNormal || status > model.PostStatusEssence {
+		return apperr.ErrBadRequest
+	}
+	return s.postRepo.UpdateStatus(ctx, postID, status)
+}
