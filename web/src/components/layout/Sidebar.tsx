@@ -1,10 +1,20 @@
 import { Link, useLocation } from 'react-router-dom'
+import { useEffect } from 'react'
 import { useUiStore } from '../../stores/uiStore'
+import { useAuthStore } from '../../stores/authStore'
+import { useCategoryStore } from '../../stores/categoryStore'
 import clsx from 'clsx'
 
 export default function Sidebar() {
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed)
   const location = useLocation()
+  const isAuthed = useAuthStore((s) => s.isAuthed)
+  const categories = useCategoryStore((s) => s.categories)
+  const loadCategories = useCategoryStore((s) => s.load)
+
+  useEffect(() => {
+    if (isAuthed) loadCategories()
+  }, [isAuthed, loadCategories])
 
   const navItems = [
     { to: '/', label: '首页', icon: '🏠' },
@@ -16,7 +26,7 @@ export default function Sidebar() {
   return (
     <aside
       className={clsx(
-        'shrink-0 border-r border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all',
+        'shrink-0 border-r border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all hidden md:block',
         sidebarCollapsed ? 'w-16' : 'w-60',
       )}
     >
@@ -48,7 +58,30 @@ export default function Sidebar() {
           <p className="text-xs text-[var(--color-text-muted)] uppercase tracking-wider mb-2">
             版块
           </p>
-          <p className="text-xs text-[var(--color-text-muted)]">P2 阶段填充</p>
+          <div className="space-y-1">
+            {categories.length === 0 ? (
+              <p className="text-xs text-[var(--color-text-muted)]">暂无版块</p>
+            ) : (
+              categories.map((cat) => {
+                const active = location.pathname === `/category/${cat.id}`
+                return (
+                  <Link
+                    key={cat.id}
+                    to={`/category/${cat.id}`}
+                    className={clsx(
+                      'block px-2 py-1 rounded text-sm truncate',
+                      active
+                        ? 'text-[var(--color-primary-glow)] bg-[var(--color-primary)]/10'
+                        : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]',
+                    )}
+                    title={cat.name}
+                  >
+                    {cat.name}
+                  </Link>
+                )
+              })
+            )}
+          </div>
         </div>
       )}
     </aside>

@@ -19,9 +19,9 @@ request.interceptors.request.use((cfg) => {
 // 响应拦截：解包 data + 统一错误
 request.interceptors.response.use(
   (res) => res.data,
-  (err: AxiosError<{ message?: string; code?: number }>) => {
+  (err: AxiosError<{ msg?: string; message?: string; code?: number }>) => {
     const status = err.response?.status
-    const msg = err.response?.data?.message || '请求失败，请稍后重试'
+    const msg = err.response?.data?.msg || err.response?.data?.message || '请求失败，请稍后重试'
 
     if (status === 401) {
       tokenUtil.clear()
