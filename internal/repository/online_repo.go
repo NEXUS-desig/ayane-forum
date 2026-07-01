@@ -14,6 +14,14 @@ const (
 	onlineKeyTTL = 60 * time.Second
 )
 
+// 群聊未读与已读位置 Redis key
+// group_unread:{user_id}  hash    field=group_id, value=未读数
+// group_read:{user_id}:{group_id}  string  value=最后读到的 message_id
+const (
+	keyGroupUnreadFmt = "group_unread:%d"
+	keyGroupReadFmt   = "group_read:%d:%d"
+)
+
 // OnlineRepository 在线心跳与单聊未读计数（Redis 为主）
 type OnlineRepository interface {
 	// Heartbeat 更新在线心跳，TTL 60s
@@ -33,6 +41,25 @@ type OnlineRepository interface {
 	ResetUnread(ctx context.Context, userID, conversationID uint64) error
 	// ReplaceAllUnread 用给定 map 覆盖该用户的未读 hash（先删后写）
 	ReplaceAllUnread(ctx context.Context, userID uint64, m map[uint64]int64) error
+
+	// 群聊未读计数
+	// InitGroupUnread 入群时初始化未读为 count（一般为当前群消息总数）
+	InitGroupUnread(ctx context.Context, userID, groupID uint64, count int64) error
+	// IncrGroupUnread 新消息到达时对某成员未读 +1
+	IncrGroupUnread(ctx context.Context, userID, groupID uint64) error
+	// GetGroupUnread 读取某群未读数，缺失返回 0
+	GetGroupUnread(ctx context.Context, userID, groupID uint64) (int64, error)
+	// GetAllGroupUnread 读取用户所有群的未读数 map
+	GetAllGroupUnread(ctx context.Context, userID uint64) (map[uint64]int64, error)
+	// ResetGroupUnread 用户读消息后将某群未读重置为 0
+	ResetGroupUnread(ctx context.Context, userID, groupID uint64) error
+	// ClearGroupUnread 删除某群未读 field（用于踢人/解散清理）
+	ClearGroupUnread(ctx context.Context, userID, groupID uint64) error
+	// 群已读位置
+	// SetGroupRead 记录用户在某群最后读到的 message_id
+	SetGroupRead(ctx context.Context, userID, groupID, messageID uint64) error
+	// GetGroupRead 读取用户在某群最后读到的 message_id，缺失返回 0
+	GetGroupRead(ctx context.Context, userID, groupID uint64) (uint64, error)
 }
 
 type onlineRepository struct {
@@ -117,4 +144,76 @@ func (r *onlineRepository) ReplaceAllUnread(ctx context.Context, userID uint64, 
 	}
 	_, err := pipe.Exec(ctx)
 	return err
+}
+
+// ---------------- 群聊未读 ----------------
+
+func (r *onlineRepository) InitGroupUnread(ctx context.Context, userID, groupID uint64, count int64) error {
+	key := fmt.Sprintf(keyGroupUnreadFmt, userID)
+	return r.rdb.HSet(ctx, key, strconv.FormatUint(groupID, 10), count).Err()
+}
+
+func (r *onlineRepository) IncrGroupUnread(ctx context.Context, userID, groupID uint64) error {
+	key := fmt.Sprintf(keyGroupUnreadFmt, userID)
+	return r.rdb.HIncrBy(ctx, key, strconv.FormatUint(groupID, 10), 1).Err()
+}
+
+func (r *onlineRepository) GetGroupUnread(ctx context.Context, userID, groupID uint64) (int64, error) {
+	key := fmt.Sprintf(keyGroupUnreadFmt, userID)
+	n, err := r.rdb.HGet(ctx, key, strconv.FormatUint(groupID, 10)).Int64()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return n, nil
+}
+
+func (r *onlineRepository) GetAllGroupUnread(ctx context.Context, userID uint64) (map[uint64]int64, error) {
+	key := fmt.Sprintf(keyGroupUnreadFmt, userID)
+	m, err := r.rdb.HGetAll(ctx, key).Result()
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[uint64]int64, len(m))
+	for k, v := range m {
+		gid, err := strconv.ParseUint(k, 10, 64)
+		if err != nil {
+			continue
+		}
+		n, _ := strconv.ParseInt(v, 10, 64)
+		result[gid] = n
+	}
+	return result, nil
+}
+
+func (r *onlineRepository) ResetGroupUnread(ctx context.Context, userID, groupID uint64) error {
+	key := fmt.Sprintf(keyGroupUnreadFmt, userID)
+	// 写 0 而非 HDel，保证 GetAllGroupUnread 能返回所有群（含未读为 0 的）
+	return r.rdb.HSet(ctx, key, strconv.FormatUint(groupID, 10), 0).Err()
+}
+
+func (r *onlineRepository) ClearGroupUnread(ctx context.Context, userID, groupID uint64) error {
+	key := fmt.Sprintf(keyGroupUnreadFmt, userID)
+	return r.rdb.HDel(ctx, key, strconv.FormatUint(groupID, 10)).Err()
+}
+
+// ---------------- 群已读位置 ----------------
+
+func (r *onlineRepository) SetGroupRead(ctx context.Context, userID, groupID, messageID uint64) error {
+	key := fmt.Sprintf(keyGroupReadFmt, userID, groupID)
+	return r.rdb.Set(ctx, key, messageID, 0).Err()
+}
+
+func (r *onlineRepository) GetGroupRead(ctx context.Context, userID, groupID uint64) (uint64, error) {
+	key := fmt.Sprintf(keyGroupReadFmt, userID, groupID)
+	v, err := r.rdb.Get(ctx, key).Uint64()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return v, nil
 }
