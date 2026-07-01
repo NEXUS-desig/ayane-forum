@@ -1,0 +1,358 @@
+package service
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"gorm.io/gorm"
+
+	"forum/internal/model"
+	"forum/internal/repository"
+	apperr "forum/pkg/errors"
+)
+
+type ChatGroupService interface {
+	CreateGroup(ctx context.Context, ownerID uint64, name, avatarColor string) (*model.ChatGroup, error)
+	UpdateGroup(ctx context.Context, operatorID, groupID uint64, name, announcement string) error
+	DisbandGroup(ctx context.Context, operatorID, groupID uint64) error
+	AddMember(ctx context.Context, operatorID, groupID, userID uint64) error
+	KickMember(ctx context.Context, operatorID, groupID, userID uint64) error
+	ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.ChatGroupMember, int64, error)
+	SendMessage(ctx context.Context, senderID, groupID uint64, content string) (*model.ChatGroupMessage, error)
+	ListMessages(ctx context.Context, userID, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error)
+	ListMyGroups(ctx context.Context, userID uint64, page, size int) ([]*model.ChatGroup, int64, error)
+	GetUnreadCounts(ctx context.Context, userID uint64) (map[uint64]int64, error)
+}
+
+type chatGroupService struct {
+	db         *gorm.DB
+	groupRepo  repository.ChatGroupRepository
+	onlineRepo repository.OnlineRepository
+	logger     *slog.Logger
+}
+
+func NewChatGroupService(
+	db *gorm.DB,
+	groupRepo repository.ChatGroupRepository,
+	onlineRepo repository.OnlineRepository,
+) ChatGroupService {
+	return &chatGroupService{
+		db:         db,
+		groupRepo:  groupRepo,
+		onlineRepo: onlineRepo,
+		logger:     slog.Default(),
+	}
+}
+
+// CreateGroup 创建群，群主自动以 role=2 入群，member_count=1
+func (s *chatGroupService) CreateGroup(ctx context.Context, ownerID uint64, name, avatarColor string) (*model.ChatGroup, error) {
+	if name == "" {
+		return nil, apperr.ErrBadRequest
+	}
+	if !isValidHexColor(avatarColor) {
+		return nil, apperr.New(40001, 400, "头像颜色格式错误，需为 #RRGGBB")
+	}
+	now := time.Now()
+	g := &model.ChatGroup{
+		Name:          name,
+		OwnerID:       ownerID,
+		AvatarColor:   avatarColor,
+		MemberCount:   1,
+		LastMessageAt: now,
+	}
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.groupRepo.CreateGroup(ctx, tx, g); err != nil {
+			return err
+		}
+		owner := &model.ChatGroupMember{
+			GroupID:  g.ID,
+			UserID:   ownerID,
+			Role:     model.GroupRoleOwner,
+			JoinedAt: now,
+		}
+		return s.groupRepo.AddMember(ctx, tx, owner)
+	})
+	if err != nil {
+		s.logger.Error("create group tx failed", "error", err)
+		return nil, apperr.ErrInternal
+	}
+	// 群主未读初始化为 0（新建群无历史消息）
+	if err := s.onlineRepo.InitGroupUnread(ctx, ownerID, g.ID, 0); err != nil {
+		s.logger.Warn("init owner group unread failed", "error", err, "group_id", g.ID)
+	}
+	return g, nil
+}
+
+// UpdateGroup 群主或管理员可改群名与公告；announcement 为空字符串则清空公告
+func (s *chatGroupService) UpdateGroup(ctx context.Context, operatorID, groupID uint64, name, announcement string) error {
+	if name == "" {
+		return apperr.ErrBadRequest
+	}
+	if err := s.assertAdmin(ctx, groupID, operatorID); err != nil {
+		return err
+	}
+	var ann *string
+	if announcement != "" {
+		ann = &announcement
+	}
+	if err := s.groupRepo.UpdateGroup(ctx, nil, groupID, name, ann); err != nil {
+		s.logger.Error("update group failed", "error", err)
+		return apperr.ErrInternal
+	}
+	return nil
+}
+
+// DisbandGroup 仅群主可解散；事务内删消息→删成员→删群，事务外清理 Redis
+func (s *chatGroupService) DisbandGroup(ctx context.Context, operatorID, groupID uint64) error {
+	if err := s.assertOwner(ctx, groupID, operatorID); err != nil {
+		return err
+	}
+	memberIDs, err := s.groupRepo.ListMemberUserIDs(ctx, groupID)
+	if err != nil {
+		s.logger.Error("list members for disband failed", "error", err)
+		return apperr.ErrInternal
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.groupRepo.DeleteMessagesByGroup(ctx, tx, groupID); err != nil {
+			return err
+		}
+		if err := s.groupRepo.DeleteMembersByGroup(ctx, tx, groupID); err != nil {
+			return err
+		}
+		return s.groupRepo.DeleteGroup(ctx, tx, groupID)
+	})
+	if err != nil {
+		s.logger.Error("disband group tx failed", "error", err)
+		return apperr.ErrInternal
+	}
+	for _, uid := range memberIDs {
+		if err := s.onlineRepo.ClearGroupUnread(ctx, uid, groupID); err != nil {
+			s.logger.Warn("clear group unread failed", "error", err, "user_id", uid)
+		}
+	}
+	return nil
+}
+
+// AddMember 群主/管理员可加人；入群时未读初始化为当前群消息总数
+func (s *chatGroupService) AddMember(ctx context.Context, operatorID, groupID, userID uint64) error {
+	if err := s.assertAdmin(ctx, groupID, operatorID); err != nil {
+		return err
+	}
+	exist, err := s.groupRepo.GetMember(ctx, groupID, userID)
+	if err != nil {
+		s.logger.Error("get member failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if exist != nil {
+		return apperr.ErrConflict
+	}
+	msgCount, err := s.groupRepo.CountMessages(ctx, groupID)
+	if err != nil {
+		s.logger.Error("count messages failed", "error", err)
+		return apperr.ErrInternal
+	}
+	m := &model.ChatGroupMember{
+		GroupID:  groupID,
+		UserID:   userID,
+		Role:     model.GroupRoleMember,
+		JoinedAt: time.Now(),
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.groupRepo.AddMember(ctx, tx, m); err != nil {
+			return err
+		}
+		return s.groupRepo.IncrementMemberCount(ctx, tx, groupID, 1)
+	})
+	if err != nil {
+		s.logger.Error("add member tx failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if err := s.onlineRepo.InitGroupUnread(ctx, userID, groupID, msgCount); err != nil {
+		s.logger.Warn("init group unread failed", "error", err, "user_id", userID)
+	}
+	return nil
+}
+
+// KickMember 群主/管理员可踢普通成员；不能踢同级或上级
+func (s *chatGroupService) KickMember(ctx context.Context, operatorID, groupID, userID uint64) error {
+	operator, err := s.groupRepo.GetMember(ctx, groupID, operatorID)
+	if err != nil {
+		s.logger.Error("get operator member failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if operator == nil || operator.Role < model.GroupRoleAdmin {
+		return apperr.ErrForbidden
+	}
+	target, err := s.groupRepo.GetMember(ctx, groupID, userID)
+	if err != nil {
+		s.logger.Error("get target member failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if target == nil {
+		return apperr.ErrNotFound
+	}
+	if target.Role >= operator.Role {
+		return apperr.New(40301, 403, "不能踢同级或上级成员")
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.groupRepo.DeleteMember(ctx, tx, groupID, userID); err != nil {
+			return err
+		}
+		return s.groupRepo.IncrementMemberCount(ctx, tx, groupID, -1)
+	})
+	if err != nil {
+		s.logger.Error("kick member tx failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if err := s.onlineRepo.ClearGroupUnread(ctx, userID, groupID); err != nil {
+		s.logger.Warn("clear kicked user unread failed", "error", err)
+	}
+	return nil
+}
+
+func (s *chatGroupService) ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.ChatGroupMember, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 100 {
+		size = 20
+	}
+	return s.groupRepo.ListMembers(ctx, groupID, page, size)
+}
+
+// SendMessage 校验发送者是成员；事务内写消息+更新 last_message_at；事务外对所有其他成员未读 +1
+func (s *chatGroupService) SendMessage(ctx context.Context, senderID, groupID uint64, content string) (*model.ChatGroupMessage, error) {
+	if content == "" {
+		return nil, apperr.ErrBadRequest
+	}
+	m, err := s.groupRepo.GetMember(ctx, groupID, senderID)
+	if err != nil {
+		s.logger.Error("get sender member failed", "error", err)
+		return nil, apperr.ErrInternal
+	}
+	if m == nil {
+		return nil, apperr.ErrForbidden
+	}
+	now := time.Now()
+	msg := &model.ChatGroupMessage{
+		GroupID:  groupID,
+		SenderID: senderID,
+		Content:  content,
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.groupRepo.CreateMessage(ctx, tx, msg); err != nil {
+			return err
+		}
+		return s.groupRepo.UpdateGroupLastMessageAt(ctx, tx, groupID, now)
+	})
+	if err != nil {
+		s.logger.Error("send group message tx failed", "error", err)
+		return nil, apperr.ErrInternal
+	}
+	// 对所有其他成员未读 +1，发送者自身不加
+	memberIDs, err := s.groupRepo.ListMemberUserIDs(ctx, groupID)
+	if err != nil {
+		s.logger.Warn("list member ids for unread incr failed", "error", err)
+		return msg, nil
+	}
+	for _, uid := range memberIDs {
+		if uid == senderID {
+			continue
+		}
+		if err := s.onlineRepo.IncrGroupUnread(ctx, uid, groupID); err != nil {
+			s.logger.Warn("incr group unread failed", "error", err, "user_id", uid)
+		}
+	}
+	return msg, nil
+}
+
+// ListMessages 校验是成员；拉取后更新已读位置并重置该用户未读
+func (s *chatGroupService) ListMessages(ctx context.Context, userID, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 100 {
+		size = 20
+	}
+	m, err := s.groupRepo.GetMember(ctx, groupID, userID)
+	if err != nil {
+		s.logger.Error("get member failed", "error", err)
+		return nil, 0, apperr.ErrInternal
+	}
+	if m == nil {
+		return nil, 0, apperr.ErrForbidden
+	}
+	list, total, err := s.groupRepo.ListMessages(ctx, groupID, page, size)
+	if err != nil {
+		s.logger.Error("list messages failed", "error", err)
+		return nil, 0, apperr.ErrInternal
+	}
+	// 列表按 created_at ASC，最后一条为最新；记录已读位置并重置未读
+	if len(list) > 0 {
+		lastID := list[len(list)-1].ID
+		if err := s.onlineRepo.SetGroupRead(ctx, userID, groupID, lastID); err != nil {
+			s.logger.Warn("set group read failed", "error", err)
+		}
+		if err := s.onlineRepo.ResetGroupUnread(ctx, userID, groupID); err != nil {
+			s.logger.Warn("reset group unread failed", "error", err)
+		}
+	}
+	return list, total, nil
+}
+
+func (s *chatGroupService) ListMyGroups(ctx context.Context, userID uint64, page, size int) ([]*model.ChatGroup, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 100 {
+		size = 20
+	}
+	return s.groupRepo.ListGroupsByUser(ctx, userID, page, size)
+}
+
+func (s *chatGroupService) GetUnreadCounts(ctx context.Context, userID uint64) (map[uint64]int64, error) {
+	return s.onlineRepo.GetAllGroupUnread(ctx, userID)
+}
+
+// ---------------- 权限校验 ----------------
+
+// assertAdmin 校验 operator 是群成员且角色 >= 管理员
+func (s *chatGroupService) assertAdmin(ctx context.Context, groupID, userID uint64) error {
+	m, err := s.groupRepo.GetMember(ctx, groupID, userID)
+	if err != nil {
+		s.logger.Error("get member for authz failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if m == nil || m.Role < model.GroupRoleAdmin {
+		return apperr.ErrForbidden
+	}
+	return nil
+}
+
+// assertOwner 校验 operator 是群主
+func (s *chatGroupService) assertOwner(ctx context.Context, groupID, userID uint64) error {
+	m, err := s.groupRepo.GetMember(ctx, groupID, userID)
+	if err != nil {
+		s.logger.Error("get member for authz failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if m == nil || m.Role != model.GroupRoleOwner {
+		return apperr.ErrForbidden
+	}
+	return nil
+}
+
+// isValidHexColor 校验 #RRGGBB 格式
+func isValidHexColor(s string) bool {
+	if len(s) != 7 || s[0] != '#' {
+		return false
+	}
+	for i := 1; i < 7; i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
