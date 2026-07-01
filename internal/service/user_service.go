@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"forum/internal/middleware"
 	"forum/internal/model"
 	"forum/internal/repository"
 	"forum/pkg/auth"
@@ -18,17 +19,25 @@ type UserService interface {
 	ChangePassword(ctx context.Context, userID uint64, oldPassword, newPassword string) error
 	GetProfile(ctx context.Context, userID uint64) (*model.User, error)
 	UpdateRole(ctx context.Context, operatorID, targetID uint64, role int8) error
+	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
+	SetAudit(audit AuditService)
 }
 
 type userService struct {
 	db       *gorm.DB
 	userRepo repository.UserRepository
 	logger   *slog.Logger
+	audit    AuditService
 }
 
 // NewUserService 创建用户服务
 func NewUserService(db *gorm.DB, userRepo repository.UserRepository) UserService {
 	return &userService{db: db, userRepo: userRepo, logger: slog.Default()}
+}
+
+// SetAudit 注入审计服务
+func (s *userService) SetAudit(audit AuditService) {
+	s.audit = audit
 }
 
 func (s *userService) UpdateProfile(ctx context.Context, userID uint64, nickname, avatarColor, signature string) error {
@@ -85,5 +94,31 @@ func (s *userService) UpdateRole(ctx context.Context, operatorID, targetID uint6
 	if role < model.RoleUser || role > model.RoleAdmin {
 		return apperr.ErrBadRequest
 	}
-	return s.userRepo.UpdateRole(ctx, targetID, role)
+	target, err := s.userRepo.GetByID(ctx, targetID)
+	if err != nil {
+		return apperr.ErrInternal
+	}
+	if target == nil {
+		return apperr.ErrNotFound
+	}
+	oldRole := target.Role
+	if err := s.userRepo.UpdateRole(ctx, targetID, role); err != nil {
+		return apperr.ErrInternal
+	}
+	// 落审计：detail 记录角色变更前后
+	if s.audit != nil {
+		s.audit.LogAsync(
+			operatorID,
+			model.AuditActionUserRole,
+			model.AuditTargetUser,
+			targetID,
+			toJSON(map[string]interface{}{
+				"old_role": oldRole,
+				"new_role": role,
+				"username": target.Username,
+			}),
+			middleware.ClientIP(ctx),
+		)
+	}
+	return nil
 }
