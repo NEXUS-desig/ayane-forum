@@ -21,6 +21,8 @@ type Deps struct {
 	Redis     *redis.Client
 	Logger    *slog.Logger
 	JWTIssuer *auth.JWTIssuer
+	// AuditSvc 审计服务，由 main.go 构造并注入，便于优雅关闭时调用 Close()
+	AuditSvc service.AuditService
 }
 
 // New 构建路由引擎，注册所有路由
@@ -50,6 +52,9 @@ func New(deps Deps) *gin.Engine {
 	// 数据访问层（Plan 8：群聊）
 	groupRepo := repository.NewChatGroupRepository(deps.DB)
 
+	// 数据访问层（Plan 9：JWT 黑名单）
+	sessionRepo := repository.NewSessionRepository(deps.Redis)
+
 	// 业务服务层
 	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer)
 	userSvc := service.NewUserService(deps.DB, userRepo)
@@ -70,14 +75,23 @@ func New(deps Deps) *gin.Engine {
 	// 业务服务层（Plan 8：群聊）
 	groupSvc := service.NewChatGroupService(deps.DB, groupRepo, onlineRepo)
 
+	// 注入审计服务到各业务 service（setter 注入，构造函数签名不变）
+	if deps.AuditSvc != nil {
+		postSvc.SetAudit(deps.AuditSvc)
+		commentSvc.SetAudit(deps.AuditSvc)
+		userSvc.SetAudit(deps.AuditSvc)
+		catSvc.SetAudit(deps.AuditSvc)
+		groupSvc.SetAudit(deps.AuditSvc)
+	}
+
 	// 启动已读通知定时清理（每 24 小时，保留 90 天）
 	cleanup := service.NewCleanupService(notifyRepo)
 	cleanup.Start(context.Background())
 
 	// HTTP 处理器层
 	health := handler.NewHealthHandler(deps.DB, deps.Redis)
-	authH := handler.NewAuthHandler(authSvc)
-	userH := handler.NewUserHandler(userSvc)
+	authH := handler.NewAuthHandler(authSvc, sessionRepo)
+	userH := handler.NewUserHandler(userSvc, onlineRepo)
 	catH := handler.NewCategoryHandler(catSvc)
 	postH := handler.NewPostHandler(postSvc)
 	commentH := handler.NewCommentHandler(commentSvc)
@@ -95,11 +109,17 @@ func New(deps Deps) *gin.Engine {
 		api.POST("/login", authH.Login)
 
 		authed := api.Group("")
-		authed.Use(middleware.Auth(deps.JWTIssuer))
+		authed.Use(middleware.Auth(deps.JWTIssuer, sessionRepo))
 		{
+			// 登出（将当前 token 加入黑名单）
+			authed.POST("/auth/logout", authH.Logout)
+
 			authed.GET("/profile", userH.GetProfile)
 			authed.PUT("/profile", userH.UpdateProfile)
 			authed.PUT("/password", userH.ChangePassword)
+
+			// 在线状态查询（任何登录用户均可查）
+			authed.GET("/users/:id/online", userH.Online)
 
 			// 公共（已登录用户可访问）
 			authed.GET("/categories", catH.List)
