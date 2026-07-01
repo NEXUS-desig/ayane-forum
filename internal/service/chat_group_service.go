@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"forum/internal/middleware"
 	"forum/internal/model"
 	"forum/internal/repository"
 	apperr "forum/pkg/errors"
@@ -23,6 +24,8 @@ type ChatGroupService interface {
 	ListMessages(ctx context.Context, userID, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error)
 	ListMyGroups(ctx context.Context, userID uint64, page, size int) ([]*model.ChatGroup, int64, error)
 	GetUnreadCounts(ctx context.Context, userID uint64) (map[uint64]int64, error)
+	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
+	SetAudit(audit AuditService)
 }
 
 type chatGroupService struct {
@@ -30,6 +33,7 @@ type chatGroupService struct {
 	groupRepo  repository.ChatGroupRepository
 	onlineRepo repository.OnlineRepository
 	logger     *slog.Logger
+	audit      AuditService
 }
 
 func NewChatGroupService(
@@ -43,6 +47,11 @@ func NewChatGroupService(
 		onlineRepo: onlineRepo,
 		logger:     slog.Default(),
 	}
+}
+
+// SetAudit 注入审计服务
+func (s *chatGroupService) SetAudit(audit AuditService) {
+	s.audit = audit
 }
 
 // CreateGroup 创建群，群主自动以 role=2 入群，member_count=1
@@ -108,6 +117,15 @@ func (s *chatGroupService) DisbandGroup(ctx context.Context, operatorID, groupID
 	if err := s.assertOwner(ctx, groupID, operatorID); err != nil {
 		return err
 	}
+	// 取群快照用于审计
+	g, err := s.groupRepo.GetGroup(ctx, groupID)
+	if err != nil {
+		s.logger.Error("get group for disband failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if g == nil {
+		return apperr.ErrNotFound
+	}
 	memberIDs, err := s.groupRepo.ListMemberUserIDs(ctx, groupID)
 	if err != nil {
 		s.logger.Error("list members for disband failed", "error", err)
@@ -130,6 +148,17 @@ func (s *chatGroupService) DisbandGroup(ctx context.Context, operatorID, groupID
 		if err := s.onlineRepo.ClearGroupUnread(ctx, uid, groupID); err != nil {
 			s.logger.Warn("clear group unread failed", "error", err, "user_id", uid)
 		}
+	}
+	// 落审计：detail 记录被解散群快照
+	if s.audit != nil {
+		s.audit.LogAsync(
+			operatorID,
+			model.AuditActionGroupDisband,
+			model.AuditTargetGroup,
+			groupID,
+			toJSON(g),
+			middleware.ClientIP(ctx),
+		)
 	}
 	return nil
 }
@@ -207,6 +236,20 @@ func (s *chatGroupService) KickMember(ctx context.Context, operatorID, groupID, 
 	}
 	if err := s.onlineRepo.ClearGroupUnread(ctx, userID, groupID); err != nil {
 		s.logger.Warn("clear kicked user unread failed", "error", err)
+	}
+	// 落审计：detail 记录被踢成员 ID 与群 ID
+	if s.audit != nil {
+		s.audit.LogAsync(
+			operatorID,
+			model.AuditActionGroupKick,
+			model.AuditTargetGroup,
+			groupID,
+			toJSON(map[string]interface{}{
+				"member_id": userID,
+				"group_id":  groupID,
+			}),
+			middleware.ClientIP(ctx),
+		)
 	}
 	return nil
 }
