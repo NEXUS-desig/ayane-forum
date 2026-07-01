@@ -138,12 +138,16 @@ func (s *postService) Delete(ctx context.Context, userID, postID uint64) error {
 		}
 	}
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := s.postRepo.Delete(ctx, postID); err != nil {
+		if err := s.postRepo.Delete(ctx, tx, postID); err != nil {
 			return err
 		}
 		// 版块和用户计数 -1
-		_ = s.catRepo.IncrementCount(ctx, tx, p.CategoryID, -1)
-		_ = s.userRepo.IncrementCount(ctx, tx, p.UserID, "post_count", -1)
+		if err := s.catRepo.IncrementCount(ctx, tx, p.CategoryID, -1); err != nil {
+			return err
+		}
+		if err := s.userRepo.IncrementCount(ctx, tx, p.UserID, "post_count", -1); err != nil {
+			return err
+		}
 		return nil
 	}); err != nil {
 		s.logger.Error("delete post tx failed", "error", err)

@@ -15,7 +15,7 @@ type PostRepository interface {
 	Create(ctx context.Context, tx *gorm.DB, post *model.Post) error
 	GetByID(ctx context.Context, id uint64) (*model.Post, error)
 	Update(ctx context.Context, id uint64, title, content string) error
-	Delete(ctx context.Context, id uint64) error
+	Delete(ctx context.Context, tx *gorm.DB, id uint64) error
 	ListByCategory(ctx context.Context, catID uint64, page, size int) ([]*model.Post, int64, error)
 	ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error)
 	UpdateReplyMeta(ctx context.Context, tx *gorm.DB, postID, userID uint64, t time.Time) error
@@ -56,8 +56,12 @@ func (r *postRepository) Update(ctx context.Context, id uint64, title, content s
 		Updates(map[string]interface{}{"title": title, "content": content}).Error
 }
 
-func (r *postRepository) Delete(ctx context.Context, id uint64) error {
-	return r.db.WithContext(ctx).Delete(&model.Post{}, id).Error
+func (r *postRepository) Delete(ctx context.Context, tx *gorm.DB, id uint64) error {
+	db := r.db
+	if tx != nil {
+		db = tx
+	}
+	return db.WithContext(ctx).Delete(&model.Post{}, id).Error
 }
 
 func (r *postRepository) ListByCategory(ctx context.Context, catID uint64, page, size int) ([]*model.Post, int64, error) {
