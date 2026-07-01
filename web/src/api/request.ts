@@ -1,0 +1,39 @@
+import axios, { AxiosError } from 'axios'
+import toast from 'react-hot-toast'
+import { tokenUtil } from '../utils/token'
+
+const request = axios.create({
+  baseURL: '/api',
+  timeout: 15000,
+})
+
+// 请求拦截：注入 token
+request.interceptors.request.use((cfg) => {
+  const token = tokenUtil.get()
+  if (token) {
+    cfg.headers.Authorization = `Bearer ${token}`
+  }
+  return cfg
+})
+
+// 响应拦截：解包 data + 统一错误
+request.interceptors.response.use(
+  (res) => res.data,
+  (err: AxiosError<{ message?: string; code?: number }>) => {
+    const status = err.response?.status
+    const msg = err.response?.data?.message || '请求失败，请稍后重试'
+
+    if (status === 401) {
+      tokenUtil.clear()
+      toast.error('登录已过期，请重新登录')
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login'
+      }
+    } else {
+      toast.error(msg)
+    }
+    return Promise.reject(err)
+  },
+)
+
+export default request
