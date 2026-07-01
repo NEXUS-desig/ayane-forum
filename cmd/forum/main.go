@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"forum/internal/config"
+	"forum/internal/model"
 	"forum/internal/router"
+	"forum/internal/service"
+	"forum/pkg/auth"
 	"forum/pkg/db"
 	"forum/pkg/logger"
 )
@@ -41,7 +44,36 @@ func main() {
 		os.Exit(1)
 	}
 
-	r := router.New(gormDB, rdb, lg)
+	// 自动迁移用户表
+	if err := gormDB.AutoMigrate(&model.User{}); err != nil {
+		lg.Error("auto migrate failed", "error", err)
+		os.Exit(1)
+	}
+
+	// 初始化默认管理员
+	if err := service.InitAdmin(context.Background(), gormDB, cfg.Admin); err != nil {
+		lg.Error("init admin failed", "error", err)
+		os.Exit(1)
+	}
+
+	// 构造 JWT 签发器
+	ttl, err := cfg.JWT.AccessTTLDuration()
+	if err != nil {
+		lg.Error("invalid jwt ttl", "error", err)
+		os.Exit(1)
+	}
+	jwtIssuer := &auth.JWTIssuer{
+		Secret: cfg.JWT.Secret,
+		TTL:    ttl,
+		Issuer: cfg.JWT.Issuer,
+	}
+
+	r := router.New(router.Deps{
+		DB:        gormDB,
+		Redis:     rdb,
+		Logger:    lg,
+		JWTIssuer: jwtIssuer,
+	})
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Server.Port),
 		Handler: r,
