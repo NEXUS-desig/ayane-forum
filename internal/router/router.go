@@ -47,6 +47,9 @@ func New(deps Deps) *gin.Engine {
 	convRepo := repository.NewConversationRepository(deps.DB)
 	onlineRepo := repository.NewOnlineRepository(deps.Redis)
 
+	// 数据访问层（Plan 8：群聊）
+	groupRepo := repository.NewChatGroupRepository(deps.DB)
+
 	// 业务服务层
 	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer)
 	userSvc := service.NewUserService(deps.DB, userRepo)
@@ -64,6 +67,9 @@ func New(deps Deps) *gin.Engine {
 	// 业务服务层（Plan 7：单聊私信）
 	convSvc := service.NewConversationService(deps.DB, convRepo, onlineRepo, userRepo)
 
+	// 业务服务层（Plan 8：群聊）
+	groupSvc := service.NewChatGroupService(deps.DB, groupRepo, onlineRepo)
+
 	// 启动已读通知定时清理（每 24 小时，保留 90 天）
 	cleanup := service.NewCleanupService(notifyRepo)
 	cleanup.Start(context.Background())
@@ -78,6 +84,7 @@ func New(deps Deps) *gin.Engine {
 	interactionH := handler.NewInteractionHandler(interactionSvc)
 	notifyH := handler.NewNotificationHandler(notifySvc)
 	convH := handler.NewConversationHandler(convSvc)
+	groupH := handler.NewChatGroupHandler(groupSvc)
 
 	// 路由注册
 	r.GET("/health", health.Health)
@@ -149,6 +156,18 @@ func New(deps Deps) *gin.Engine {
 			// 在线状态
 			authed.POST("/presence/heartbeat", convH.Heartbeat)
 			authed.GET("/presence/online/:user_id", convH.IsOnline)
+
+			// 群聊（静态路径 my-groups / group-unread 排在 :id 之前，避免被参数路由抢占）
+			authed.GET("/chat/my-groups", groupH.ListMyGroups)
+			authed.GET("/chat/group-unread", groupH.GetUnreadCounts)
+			authed.POST("/chat/groups", groupH.CreateGroup)
+			authed.PUT("/chat/groups/:id", groupH.UpdateGroup)
+			authed.DELETE("/chat/groups/:id", groupH.DisbandGroup)
+			authed.POST("/chat/groups/:id/members", groupH.AddMember)
+			authed.DELETE("/chat/groups/:id/members/:user_id", groupH.KickMember)
+			authed.GET("/chat/groups/:id/members", groupH.ListMembers)
+			authed.POST("/chat/groups/:id/messages", groupH.SendMessage)
+			authed.GET("/chat/groups/:id/messages", groupH.ListMessages)
 
 			// 版主及以上
 			mod := authed.Group("")

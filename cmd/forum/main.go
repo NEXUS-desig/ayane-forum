@@ -58,6 +58,9 @@ func main() {
 		&model.Notification{},
 		&model.Conversation{},
 		&model.Message{},
+		&model.ChatGroup{},
+		&model.ChatGroupMember{},
+		&model.ChatGroupMessage{},
 	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
 		os.Exit(1)
