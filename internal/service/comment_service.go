@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"forum/internal/middleware"
 	"forum/internal/model"
 	"forum/internal/repository"
 	apperr "forum/pkg/errors"
@@ -18,6 +19,8 @@ type CommentService interface {
 	Delete(ctx context.Context, userID, commentID uint64) error
 	ListByPost(ctx context.Context, postID uint64, page, size int) ([]*model.Comment, int64, error)
 	ListReplies(ctx context.Context, parentID uint64, page, size int) ([]*model.Comment, int64, error)
+	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
+	SetAudit(audit AuditService)
 }
 
 type commentService struct {
@@ -28,6 +31,12 @@ type commentService struct {
 	subRepo     repository.SubscriptionRepository
 	notifier    Notifier
 	logger      *slog.Logger
+	audit       AuditService
+}
+
+// SetAudit 注入审计服务
+func (s *commentService) SetAudit(audit AuditService) {
+	s.audit = audit
 }
 
 // NewCommentService 创建评论服务
@@ -139,7 +148,22 @@ func (s *commentService) Delete(ctx context.Context, userID, commentID uint64) e
 			return apperr.ErrForbidden
 		}
 	}
-	return s.commentRepo.Delete(ctx, commentID)
+	if err := s.commentRepo.Delete(ctx, commentID); err != nil {
+		return apperr.ErrInternal
+	}
+	// 落审计：target_type 用 post（spec 仅定义 4 类），target_id 用帖子 ID，
+	// action=comment.delete 区分；detail 记录被删评论快照
+	if s.audit != nil {
+		s.audit.LogAsync(
+			userID,
+			model.AuditActionCommentDelete,
+			model.AuditTargetPost,
+			c.PostID,
+			toJSON(c),
+			middleware.ClientIP(ctx),
+		)
+	}
+	return nil
 }
 
 // ListByPost 分页列出帖子主楼层评论
