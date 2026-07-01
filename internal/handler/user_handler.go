@@ -2,22 +2,25 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
 	"forum/internal/middleware"
+	"forum/internal/repository"
 	"forum/internal/service"
 	apperr "forum/pkg/errors"
 )
 
 // UserHandler 用户资料相关 HTTP 处理器
 type UserHandler struct {
-	userSvc service.UserService
+	userSvc   service.UserService
+	onlineSvc repository.OnlineRepository
 }
 
-// NewUserHandler 创建用户处理器
-func NewUserHandler(userSvc service.UserService) *UserHandler {
-	return &UserHandler{userSvc: userSvc}
+// NewUserHandler 创建用户处理器，onlineSvc 用于查询在线状态
+func NewUserHandler(userSvc service.UserService, onlineSvc repository.OnlineRepository) *UserHandler {
+	return &UserHandler{userSvc: userSvc, onlineSvc: onlineSvc}
 }
 
 type updateProfileReq struct {
@@ -90,4 +93,19 @@ func (h *UserHandler) UpdateRole(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok"})
+}
+
+// Online 查询指定用户是否在线（基于 Redis online:{user_id} 心跳）
+func (h *UserHandler) Online(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid id"})
+		return
+	}
+	online, err := h.onlineSvc.IsOnline(c.Request.Context(), id)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": gin.H{"online": online}})
 }

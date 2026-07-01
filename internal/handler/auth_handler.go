@@ -3,21 +3,25 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"forum/internal/middleware"
+	"forum/internal/repository"
 	"forum/internal/service"
 	apperr "forum/pkg/errors"
 )
 
 // AuthHandler 认证相关 HTTP 处理器
 type AuthHandler struct {
-	authSvc service.AuthService
+	authSvc    service.AuthService
+	sessionSvc repository.SessionRepository
 }
 
-// NewAuthHandler 创建认证处理器
-func NewAuthHandler(authSvc service.AuthService) *AuthHandler {
-	return &AuthHandler{authSvc: authSvc}
+// NewAuthHandler 创建认证处理器，sessionSvc 用于登出时将 token 加入黑名单
+func NewAuthHandler(authSvc service.AuthService, sessionSvc repository.SessionRepository) *AuthHandler {
+	return &AuthHandler{authSvc: authSvc, sessionSvc: sessionSvc}
 }
 
 type registerReq struct {
@@ -62,6 +66,29 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		"code": 0, "msg": "ok",
 		"data": gin.H{"token": token, "user": user},
 	})
+}
+
+// Logout 登出：把当前 token 加入黑名单，TTL = token 剩余有效期
+func (h *AuthHandler) Logout(c *gin.Context) {
+	tokenStr, _ := c.Get(middleware.ContextToken)
+	token, _ := tokenStr.(string)
+	if token == "" {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok"})
+		return
+	}
+	var ttl time.Duration
+	if exp, ok := c.Get(middleware.ContextTokenExp); ok {
+		if t, ok2 := exp.(time.Time); ok2 {
+			ttl = time.Until(t)
+		}
+	}
+	if ttl > 0 {
+		if err := h.sessionSvc.Blacklist(c.Request.Context(), token, ttl); err != nil {
+			writeError(c, err)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok"})
 }
 
 // writeError 统一翻译 service 层错误为 HTTP 响应
