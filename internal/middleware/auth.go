@@ -1,23 +1,59 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
+	"forum/internal/repository"
 	"forum/pkg/auth"
 	apperr "forum/pkg/errors"
 )
 
 // context 键名常量
 const (
-	ContextUserID = "user_id"
-	ContextRole   = "role"
+	ContextUserID   = "user_id"
+	ContextRole     = "role"
+	ContextToken    = "token"
+	ContextTokenExp = "token_expires_at"
 )
 
-// Auth 校验 JWT，将 user_id 和 role 写入 context
-func Auth(issuer *auth.JWTIssuer) gin.HandlerFunc {
+// 以下两个 key 类型用于把 userID / client_ip 写入 request context.Context，
+// 供 service 层通过 middleware.UserID / middleware.ClientIP 读取。
+type clientIPKey struct{}
+type userIDKey struct{}
+
+// WithClientIP 将客户端 IP 写入 context
+func WithClientIP(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, clientIPKey{}, ip)
+}
+
+// ClientIP 从 context 读取客户端 IP
+func ClientIP(ctx context.Context) string {
+	if v, ok := ctx.Value(clientIPKey{}).(string); ok {
+		return v
+	}
+	return ""
+}
+
+// WithUserID 将操作者 userID 写入 context
+func WithUserID(ctx context.Context, id uint64) context.Context {
+	return context.WithValue(ctx, userIDKey{}, id)
+}
+
+// UserID 从 context 读取操作者 userID（用于版块等无 userID 参数的 service 方法）
+func UserID(ctx context.Context) uint64 {
+	if v, ok := ctx.Value(userIDKey{}).(uint64); ok {
+		return v
+	}
+	return 0
+}
+
+// Auth 校验 JWT，检查黑名单，将 user_id / role / token / 过期时间写入 gin.Context，
+// 并把 userID 与 client IP 注入 request context.Context 供 service 层读取
+func Auth(issuer *auth.JWTIssuer, sessionRepo repository.SessionRepository) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := extractToken(c)
 		if token == "" {
@@ -29,8 +65,29 @@ func Auth(issuer *auth.JWTIssuer) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": apperr.ErrUnauthorized.Code, "msg": apperr.ErrUnauthorized.Msg})
 			return
 		}
+		// 检查 JWT 黑名单（登出失效）
+		if sessionRepo != nil {
+			black, err := sessionRepo.IsBlacklisted(c.Request.Context(), token)
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"code": apperr.ErrInternal.Code, "msg": apperr.ErrInternal.Msg})
+				return
+			}
+			if black {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": apperr.ErrUnauthorized.Code, "msg": "登录已失效，请重新登录"})
+				return
+			}
+		}
+		// 注入 gin.Context 上下文值
 		c.Set(ContextUserID, claims.UserID)
 		c.Set(ContextRole, claims.Role)
+		c.Set(ContextToken, token)
+		if claims.ExpiresAt != nil {
+			c.Set(ContextTokenExp, claims.ExpiresAt.Time)
+		}
+		// 注入 request context.Context，供 service 层读取 userID / IP
+		ctx := WithUserID(c.Request.Context(), claims.UserID)
+		ctx = WithClientIP(ctx, c.ClientIP())
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
 }
