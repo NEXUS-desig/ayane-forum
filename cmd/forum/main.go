@@ -56,6 +56,8 @@ func main() {
 		&model.CategorySubscription{},
 		&model.PostSubscription{},
 		&model.Notification{},
+		&model.Conversation{},
+		&model.Message{},
 	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
 		os.Exit(1)

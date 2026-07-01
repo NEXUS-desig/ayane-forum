@@ -43,6 +43,10 @@ func New(deps Deps) *gin.Engine {
 	// 数据访问层（Plan 6：通知）
 	notifyRepo := repository.NewNotificationRepository(deps.DB)
 
+	// 数据访问层（Plan 7：单聊私信 + 在线状态）
+	convRepo := repository.NewConversationRepository(deps.DB)
+	onlineRepo := repository.NewOnlineRepository(deps.Redis)
+
 	// 业务服务层
 	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer)
 	userSvc := service.NewUserService(deps.DB, userRepo)
@@ -57,6 +61,9 @@ func New(deps Deps) *gin.Engine {
 	// 业务服务层（Plan 5）— 复用上面的 postRepo / commentRepo / catRepo / notifySvc
 	interactionSvc := service.NewInteractionService(deps.DB, likeRepo, favRepo, subRepo, postRepo, commentRepo, catRepo, notifySvc)
 
+	// 业务服务层（Plan 7：单聊私信）
+	convSvc := service.NewConversationService(deps.DB, convRepo, onlineRepo, userRepo)
+
 	// 启动已读通知定时清理（每 24 小时，保留 90 天）
 	cleanup := service.NewCleanupService(notifyRepo)
 	cleanup.Start(context.Background())
@@ -70,6 +77,7 @@ func New(deps Deps) *gin.Engine {
 	commentH := handler.NewCommentHandler(commentSvc)
 	interactionH := handler.NewInteractionHandler(interactionSvc)
 	notifyH := handler.NewNotificationHandler(notifySvc)
+	convH := handler.NewConversationHandler(convSvc)
 
 	// 路由注册
 	r.GET("/health", health.Health)
@@ -127,6 +135,20 @@ func New(deps Deps) *gin.Engine {
 			authed.GET("/notifications/unread/count", notifyH.UnreadCount)
 			authed.PUT("/notifications/:id/read", notifyH.MarkRead)
 			authed.PUT("/notifications/read-all", notifyH.MarkAllRead)
+
+			// 单聊私信（静态路径在 :id 之前，避免被参数路由抢占）
+			authed.POST("/conversations", convH.GetOrCreate)
+			authed.POST("/conversations/messages", convH.SendMessageToUser)
+			authed.GET("/conversations", convH.List)
+			authed.GET("/conversations/unread", convH.GetUnread)
+			authed.POST("/conversations/sync-unread", convH.SyncUnread)
+			authed.POST("/conversations/:id/messages", convH.SendMessage)
+			authed.GET("/conversations/:id/messages", convH.ListMessages)
+			authed.PUT("/conversations/:id/read", convH.MarkRead)
+
+			// 在线状态
+			authed.POST("/presence/heartbeat", convH.Heartbeat)
+			authed.GET("/presence/online/:user_id", convH.IsOnline)
 
 			// 版主及以上
 			mod := authed.Group("")

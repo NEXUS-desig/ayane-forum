@@ -1,0 +1,257 @@
+package service
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"gorm.io/gorm"
+
+	"forum/internal/model"
+	"forum/internal/repository"
+	apperr "forum/pkg/errors"
+)
+
+type ConversationService interface {
+	// GetOrCreateConversation 获取或创建两个用户的单聊会话
+	GetOrCreateConversation(ctx context.Context, userA, userB uint64) (*model.Conversation, error)
+	// SendMessage 在指定会话中发送消息
+	SendMessage(ctx context.Context, senderID, conversationID uint64, content string) (*model.Message, error)
+	// SendMessageToUser 给指定用户发送消息（自动创建会话）
+	SendMessageToUser(ctx context.Context, senderID, receiverID uint64, content string) (*model.Message, error)
+	// ListConversations 列出用户参与的所有会话，按 last_message_at DESC
+	ListConversations(ctx context.Context, userID uint64, page, size int) ([]*model.Conversation, int64, error)
+	// ListMessages 列出会话消息，按 created_at ASC
+	// 首次拉取（第一页）时把对方发的未读消息标记已读并同步 Redis
+	ListMessages(ctx context.Context, userID, conversationID uint64, page, size int) ([]*model.Message, int64, error)
+	// MarkRead 标记会话中对方发的消息为已读
+	MarkRead(ctx context.Context, userID, conversationID uint64) error
+	// GetUnreadCounts 从 Redis 读取用户的未读数 map[conversationID]int
+	GetUnreadCounts(ctx context.Context, userID uint64) (map[uint64]int64, error)
+	// SyncUnreadFromDB 登录时调用，从 MySQL 重算未读数并覆盖 Redis
+	SyncUnreadFromDB(ctx context.Context, userID uint64) error
+
+	// Heartbeat 更新在线心跳
+	Heartbeat(ctx context.Context, userID uint64) error
+	// IsOnline 检查用户是否在线
+	IsOnline(ctx context.Context, userID uint64) (bool, error)
+}
+
+type conversationService struct {
+	db         *gorm.DB
+	convRepo   repository.ConversationRepository
+	onlineRepo repository.OnlineRepository
+	userRepo   repository.UserRepository
+	logger     *slog.Logger
+}
+
+func NewConversationService(
+	db *gorm.DB,
+	convRepo repository.ConversationRepository,
+	onlineRepo repository.OnlineRepository,
+	userRepo repository.UserRepository,
+) ConversationService {
+	return &conversationService{
+		db:         db,
+		convRepo:   convRepo,
+		onlineRepo: onlineRepo,
+		userRepo:   userRepo,
+		logger:     slog.Default(),
+	}
+}
+
+// normalizePair 规范化两个 user_id：较小者放前
+func normalizePair(a, b uint64) (uint64, uint64) {
+	if a <= b {
+		return a, b
+	}
+	return b, a
+}
+
+// isMember 校验 userID 是否为会话成员
+func isMember(c *model.Conversation, userID uint64) bool {
+	return c.User1ID == userID || c.User2ID == userID
+}
+
+func (s *conversationService) GetOrCreateConversation(ctx context.Context, userA, userB uint64) (*model.Conversation, error) {
+	if userA == 0 || userB == 0 || userA == userB {
+		return nil, apperr.ErrBadRequest
+	}
+	// 校验对方用户存在
+	peer, err := s.userRepo.GetByID(ctx, userB)
+	if err != nil {
+		s.logger.Error("get peer user failed", "error", err)
+		return nil, apperr.ErrInternal
+	}
+	if peer == nil {
+		return nil, apperr.New(40401, 404, "对方用户不存在")
+	}
+	u1, u2 := normalizePair(userA, userB)
+	conv, err := s.convRepo.GetOrCreate(ctx, u1, u2)
+	if err != nil {
+		s.logger.Error("get or create conversation failed", "error", err)
+		return nil, apperr.ErrInternal
+	}
+	return conv, nil
+}
+
+func (s *conversationService) SendMessage(ctx context.Context, senderID, conversationID uint64, content string) (*model.Message, error) {
+	if content == "" {
+		return nil, apperr.ErrBadRequest
+	}
+	conv, err := s.convRepo.GetByID(ctx, conversationID)
+	if err != nil {
+		s.logger.Error("get conversation failed", "error", err)
+		return nil, apperr.ErrInternal
+	}
+	if conv == nil {
+		return nil, apperr.ErrNotFound
+	}
+	if !isMember(conv, senderID) {
+		return nil, apperr.ErrForbidden
+	}
+
+	now := time.Now()
+	var msg *model.Message
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		m := &model.Message{
+			ConversationID: conversationID,
+			SenderID:       senderID,
+			Content:        content,
+		}
+		if err := s.convRepo.CreateMessage(ctx, tx, m); err != nil {
+			return err
+		}
+		if err := s.convRepo.UpdateLastMessageAt(ctx, tx, conversationID, now); err != nil {
+			return err
+		}
+		msg = m
+		return nil
+	})
+	if err != nil {
+		s.logger.Error("send message tx failed", "error", err)
+		return nil, apperr.ErrInternal
+	}
+
+	// 事务外更新接收方未读数 Redis（失败仅记日志，不影响消息发送）
+	receiver := conv.User2ID
+	if senderID == conv.User2ID {
+		receiver = conv.User1ID
+	}
+	if err := s.onlineRepo.IncrUnread(ctx, receiver, conversationID); err != nil {
+		s.logger.Warn("incr unread failed", "error", err, "receiver", receiver, "conversation", conversationID)
+	}
+	return msg, nil
+}
+
+func (s *conversationService) SendMessageToUser(ctx context.Context, senderID, receiverID uint64, content string) (*model.Message, error) {
+	if senderID == 0 || receiverID == 0 || senderID == receiverID {
+		return nil, apperr.ErrBadRequest
+	}
+	if content == "" {
+		return nil, apperr.ErrBadRequest
+	}
+	conv, err := s.GetOrCreateConversation(ctx, senderID, receiverID)
+	if err != nil {
+		return nil, err
+	}
+	return s.SendMessage(ctx, senderID, conv.ID, content)
+}
+
+func (s *conversationService) ListConversations(ctx context.Context, userID uint64, page, size int) ([]*model.Conversation, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 50 {
+		size = 20
+	}
+	return s.convRepo.ListByUser(ctx, userID, page, size)
+}
+
+func (s *conversationService) ListMessages(ctx context.Context, userID, conversationID uint64, page, size int) ([]*model.Message, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 100 {
+		size = 50
+	}
+	conv, err := s.convRepo.GetByID(ctx, conversationID)
+	if err != nil {
+		s.logger.Error("get conversation failed", "error", err)
+		return nil, 0, apperr.ErrInternal
+	}
+	if conv == nil {
+		return nil, 0, apperr.ErrNotFound
+	}
+	if !isMember(conv, userID) {
+		return nil, 0, apperr.ErrForbidden
+	}
+	// 首次拉取（第一页）时把对方发的未读消息标记已读并同步 Redis
+	// 先标记再列表，返回的消息反映已读状态
+	if page == 1 {
+		if err := s.markReadInternal(ctx, conv, userID); err != nil {
+			s.logger.Warn("mark read on list failed", "error", err, "conversation", conversationID)
+		}
+	}
+	list, total, err := s.convRepo.ListMessages(ctx, conversationID, page, size)
+	if err != nil {
+		s.logger.Error("list messages failed", "error", err)
+		return nil, 0, apperr.ErrInternal
+	}
+	return list, total, nil
+}
+
+func (s *conversationService) MarkRead(ctx context.Context, userID, conversationID uint64) error {
+	conv, err := s.convRepo.GetByID(ctx, conversationID)
+	if err != nil {
+		s.logger.Error("get conversation failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if conv == nil {
+		return apperr.ErrNotFound
+	}
+	if !isMember(conv, userID) {
+		return apperr.ErrForbidden
+	}
+	return s.markReadInternal(ctx, conv, userID)
+}
+
+// markReadInternal 标记会话中对方发的未读消息为已读，并重置 Redis 未读数
+func (s *conversationService) markReadInternal(ctx context.Context, conv *model.Conversation, userID uint64) error {
+	now := time.Now()
+	_, err := s.convRepo.MarkMessagesRead(ctx, nil, conv.ID, userID, now)
+	if err != nil {
+		s.logger.Error("mark messages read failed", "error", err)
+		return apperr.ErrInternal
+	}
+	// 无论本次是否有未读消息，都重置 Redis 未读数，避免残留
+	if err := s.onlineRepo.ResetUnread(ctx, userID, conv.ID); err != nil {
+		s.logger.Warn("reset unread failed", "error", err, "conversation", conv.ID)
+	}
+	return nil
+}
+
+func (s *conversationService) GetUnreadCounts(ctx context.Context, userID uint64) (map[uint64]int64, error) {
+	return s.onlineRepo.GetAllUnread(ctx, userID)
+}
+
+func (s *conversationService) SyncUnreadFromDB(ctx context.Context, userID uint64) error {
+	m, err := s.convRepo.CountUnreadByUser(ctx, userID)
+	if err != nil {
+		s.logger.Error("count unread from db failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if err := s.onlineRepo.ReplaceAllUnread(ctx, userID, m); err != nil {
+		s.logger.Error("replace unread redis failed", "error", err)
+		return apperr.ErrInternal
+	}
+	return nil
+}
+
+func (s *conversationService) Heartbeat(ctx context.Context, userID uint64) error {
+	return s.onlineRepo.Heartbeat(ctx, userID)
+}
+
+func (s *conversationService) IsOnline(ctx context.Context, userID uint64) (bool, error) {
+	return s.onlineRepo.IsOnline(ctx, userID)
+}
