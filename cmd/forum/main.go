@@ -44,8 +44,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 自动迁移用户表
-	if err := gormDB.AutoMigrate(&model.User{}); err != nil {
+	// 自动迁移数据库表
+	if err := gormDB.AutoMigrate(
+		&model.User{},
+		&model.Category{},
+		&model.Post{},
+	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
 		os.Exit(1)
 	}
