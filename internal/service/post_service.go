@@ -9,6 +9,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	"forum/internal/middleware"
 	"forum/internal/model"
 	"forum/internal/repository"
 	apperr "forum/pkg/errors"
@@ -23,6 +24,8 @@ type PostService interface {
 	ListByCategory(ctx context.Context, catID uint64, page, size int) ([]*model.Post, int64, error)
 	ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error)
 	UpdateStatus(ctx context.Context, operatorID, postID uint64, status int8) error
+	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
+	SetAudit(audit AuditService)
 }
 
 type postService struct {
@@ -33,6 +36,12 @@ type postService struct {
 	subRepo  repository.SubscriptionRepository
 	rdb      *redis.Client
 	logger   *slog.Logger
+	audit    AuditService
+}
+
+// SetAudit 注入审计服务
+func (s *postService) SetAudit(audit AuditService) {
+	s.audit = audit
 }
 
 // NewPostService 创建帖子服务
@@ -128,7 +137,7 @@ func (s *postService) Delete(ctx context.Context, userID, postID uint64) error {
 			return apperr.ErrForbidden
 		}
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := s.postRepo.Delete(ctx, postID); err != nil {
 			return err
 		}
@@ -136,7 +145,22 @@ func (s *postService) Delete(ctx context.Context, userID, postID uint64) error {
 		_ = s.catRepo.IncrementCount(ctx, tx, p.CategoryID, -1)
 		_ = s.userRepo.IncrementCount(ctx, tx, p.UserID, "post_count", -1)
 		return nil
-	})
+	}); err != nil {
+		s.logger.Error("delete post tx failed", "error", err)
+		return apperr.ErrInternal
+	}
+	// 落审计日志（异步，非阻塞），detail 记录被删帖子快照
+	if s.audit != nil {
+		s.audit.LogAsync(
+			userID,
+			model.AuditActionPostDelete,
+			model.AuditTargetPost,
+			postID,
+			toJSON(p),
+			middleware.ClientIP(ctx),
+		)
+	}
+	return nil
 }
 
 func (s *postService) Get(ctx context.Context, postID uint64, viewerID uint64) (*model.Post, error) {
