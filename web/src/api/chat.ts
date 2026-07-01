@@ -1,20 +1,23 @@
 import request from './request'
 import type { ApiResponse, Conversation, Message, ChatGroup, GroupMessage, User } from '../types'
 
+// 分页响应类型 { list: T[], total: number }
+type Paginated<T> = { list: T[]; total: number }
+
 // 私信
 export const conversationApi = {
   // 获取或创建与某用户的会话
   getOrCreate: (userId: number) =>
-    request.post<unknown, ApiResponse<Conversation>>('/conversations', { user_id: userId }),
+    request.post<unknown, ApiResponse<Conversation>>('/conversations', { peer_id: userId }),
   // 会话列表
-  list: () => request.get<unknown, ApiResponse<Conversation[]>>('/conversations'),
-  // 未读总数
+  list: () => request.get<unknown, ApiResponse<Paginated<Conversation>>>('/conversations'),
+  // 未读数 map[conversationID] → count（后端返回 JSON object，key 为字符串）
   unread: () =>
-    request.get<unknown, ApiResponse<{ count: number }>>('/conversations/unread'),
+    request.get<unknown, ApiResponse<Record<string, number>>>('/conversations/unread'),
   // 给某用户发消息（无需会话 id）
   sendMessageToUser: (userId: number, content: string) =>
     request.post<unknown, ApiResponse<Message>>('/conversations/messages', {
-      user_id: userId,
+      receiver_id: userId,
       content,
     }),
   // 会话内发消息
@@ -22,7 +25,7 @@ export const conversationApi = {
     request.post<unknown, ApiResponse<Message>>(`/conversations/${convId}/messages`, { content }),
   // 会话消息列表
   listMessages: (convId: number, before?: number) =>
-    request.get<unknown, ApiResponse<Message[]>>(`/conversations/${convId}/messages`, {
+    request.get<unknown, ApiResponse<Paginated<Message>>>(`/conversations/${convId}/messages`, {
       params: before ? { before } : undefined,
     }),
   // 标记会话已读
@@ -39,12 +42,12 @@ export const conversationApi = {
 export const groupApi = {
   // 我的群列表
   listMyGroups: () =>
-    request.get<unknown, ApiResponse<ChatGroup[]>>('/chat/my-groups'),
-  // 群未读数汇总
+    request.get<unknown, ApiResponse<Paginated<ChatGroup>>>('/chat/my-groups'),
+  // 群未读数 map[groupID] → count
   groupUnread: () =>
-    request.get<unknown, ApiResponse<{ total: number; list: { group_id: number; unread: number }[] }>>('/chat/group-unread'),
+    request.get<unknown, ApiResponse<Record<string, number>>>('/chat/group-unread'),
   // 创建群
-  create: (data: { name: string; description?: string }) =>
+  create: (data: { name: string; avatar_color: string; description?: string }) =>
     request.post<unknown, ApiResponse<ChatGroup>>('/chat/groups', data),
   // 更新群信息
   update: (id: number, data: { name?: string; description?: string }) =>
@@ -59,13 +62,13 @@ export const groupApi = {
     request.delete<unknown, ApiResponse<null>>(`/chat/groups/${groupId}/members/${userId}`),
   // 成员列表
   listMembers: (groupId: number) =>
-    request.get<unknown, ApiResponse<User[]>>(`/chat/groups/${groupId}/members`),
+    request.get<unknown, ApiResponse<Paginated<User>>>(`/chat/groups/${groupId}/members`),
   // 群内发消息
   sendMessage: (groupId: number, content: string) =>
     request.post<unknown, ApiResponse<GroupMessage>>(`/chat/groups/${groupId}/messages`, { content }),
   // 群消息列表
   listMessages: (groupId: number, before?: number) =>
-    request.get<unknown, ApiResponse<GroupMessage[]>>(`/chat/groups/${groupId}/messages`, {
+    request.get<unknown, ApiResponse<Paginated<GroupMessage>>>(`/chat/groups/${groupId}/messages`, {
       params: before ? { before } : undefined,
     }),
 }

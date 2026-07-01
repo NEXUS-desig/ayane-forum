@@ -13,6 +13,7 @@ import (
 type UserRepository interface {
 	Create(ctx context.Context, tx *gorm.DB, user *model.User) error
 	GetByID(ctx context.Context, id uint64) (*model.User, error)
+	GetByIDs(ctx context.Context, ids []uint64) (map[uint64]*model.User, error)
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
 	UpdateProfile(ctx context.Context, id uint64, nickname, avatarColor, signature string) error
 	UpdatePassword(ctx context.Context, id uint64, passwordHash string) error
@@ -46,6 +47,22 @@ func (r *userRepository) GetByID(ctx context.Context, id uint64) (*model.User, e
 		return nil, err
 	}
 	return &u, nil
+}
+
+// GetByIDs 批量查询用户，返回 map[id]*User
+func (r *userRepository) GetByIDs(ctx context.Context, ids []uint64) (map[uint64]*model.User, error) {
+	m := make(map[uint64]*model.User, len(ids))
+	if len(ids) == 0 {
+		return m, nil
+	}
+	var list []*model.User
+	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&list).Error; err != nil {
+		return nil, err
+	}
+	for _, u := range list {
+		m[u.ID] = u
+	}
+	return m, nil
 }
 
 func (r *userRepository) GetByUsername(ctx context.Context, username string) (*model.User, error) {

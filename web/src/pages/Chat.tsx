@@ -45,17 +45,19 @@ export default function Chat() {
   // 拉会话列表
   const loadConvs = useCallback(() => {
     conversationApi.list().then((res) => {
-      setConvs(res.data || [])
+      const list = res.data?.list || []
+      setConvs(list)
       // 同步当前激活会话信息
-      setActiveConv((cur) => (cur ? (res.data || []).find((c) => c.id === cur.id) || null : cur))
+      setActiveConv((cur) => (cur ? list.find((c) => c.id === cur.id) || null : cur))
     }).catch(() => setConvs([]))
   }, [])
 
   // 拉群列表
   const loadGroups = useCallback(() => {
     groupApi.listMyGroups().then((res) => {
-      setGroups(res.data || [])
-      setActiveGroup((cur) => (cur ? (res.data || []).find((g) => g.id === cur.id) || null : cur))
+      const list = res.data?.list || []
+      setGroups(list)
+      setActiveGroup((cur) => (cur ? list.find((g) => g.id === cur.id) || null : cur))
     }).catch(() => setGroups([]))
   }, [])
 
@@ -75,7 +77,7 @@ export default function Chat() {
     if (!activeConv) return
     try {
       const res = await conversationApi.listMessages(activeConv.id)
-      setDmMessages(res.data || [])
+      setDmMessages(res.data?.list || [])
       // 标记已读
       if (activeConv.unread_count > 0) {
         conversationApi.markRead(activeConv.id).catch(() => {})
@@ -95,7 +97,7 @@ export default function Chat() {
     if (!activeGroup) return
     try {
       const res = await groupApi.listMessages(activeGroup.id)
-      setGroupMessages(res.data || [])
+      setGroupMessages(res.data?.list || [])
     } catch {
       /* 静默 */
     }
@@ -191,7 +193,7 @@ export default function Chat() {
       return
     }
     try {
-      const res = await groupApi.create({ name: newGroupName.trim(), description: newGroupDesc.trim() })
+      const res = await groupApi.create({ name: newGroupName.trim(), avatar_color: '#7c3aed', description: newGroupDesc.trim() })
       setShowNewGroup(false)
       setNewGroupName('')
       setNewGroupDesc('')
@@ -562,7 +564,7 @@ function GroupAdminModal({
   const [addUserId, setAddUserId] = useState('')
 
   const loadMembers = useCallback(() => {
-    groupApi.listMembers(group.id).then((res) => setMembers(res.data || [])).catch(() => setMembers([]))
+    groupApi.listMembers(group.id).then((res) => setMembers(res.data?.list || [])).catch(() => setMembers([]))
   }, [group.id])
 
   useEffect(() => {
@@ -618,7 +620,7 @@ function GroupAdminModal({
         {/* 群信息 */}
         <div className="text-sm text-[var(--color-text-muted)]">
           <p>成员数：{group.member_count}</p>
-          {group.description && <p>描述：{group.description}</p>}
+          {group.announcement && <p>公告：{group.announcement}</p>}
         </div>
 
         {/* 加成员 */}

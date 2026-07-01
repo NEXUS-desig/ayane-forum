@@ -19,7 +19,7 @@ type ChatGroupService interface {
 	DisbandGroup(ctx context.Context, operatorID, groupID uint64) error
 	AddMember(ctx context.Context, operatorID, groupID, userID uint64) error
 	KickMember(ctx context.Context, operatorID, groupID, userID uint64) error
-	ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.ChatGroupMember, int64, error)
+	ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.User, int64, error)
 	SendMessage(ctx context.Context, senderID, groupID uint64, content string) (*model.ChatGroupMessage, error)
 	ListMessages(ctx context.Context, userID, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error)
 	ListMyGroups(ctx context.Context, userID uint64, page, size int) ([]*model.ChatGroup, int64, error)
@@ -32,6 +32,7 @@ type chatGroupService struct {
 	db         *gorm.DB
 	groupRepo  repository.ChatGroupRepository
 	onlineRepo repository.OnlineRepository
+	userRepo   repository.UserRepository
 	logger     *slog.Logger
 	audit      AuditService
 }
@@ -40,11 +41,13 @@ func NewChatGroupService(
 	db *gorm.DB,
 	groupRepo repository.ChatGroupRepository,
 	onlineRepo repository.OnlineRepository,
+	userRepo repository.UserRepository,
 ) ChatGroupService {
 	return &chatGroupService{
 		db:         db,
 		groupRepo:  groupRepo,
 		onlineRepo: onlineRepo,
+		userRepo:   userRepo,
 		logger:     slog.Default(),
 	}
 }
@@ -254,14 +257,14 @@ func (s *chatGroupService) KickMember(ctx context.Context, operatorID, groupID, 
 	return nil
 }
 
-func (s *chatGroupService) ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.ChatGroupMember, int64, error) {
+func (s *chatGroupService) ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.User, int64, error) {
 	if page < 1 {
 		page = 1
 	}
 	if size <= 0 || size > 100 {
 		size = 20
 	}
-	return s.groupRepo.ListMembers(ctx, groupID, page, size)
+	return s.groupRepo.ListMemberUsers(ctx, groupID, page, size)
 }
 
 // SendMessage 校验发送者是成员；事务内写消息+更新 last_message_at；事务外对所有其他成员未读 +1
@@ -310,7 +313,7 @@ func (s *chatGroupService) SendMessage(ctx context.Context, senderID, groupID ui
 	return msg, nil
 }
 
-// ListMessages 校验是成员；拉取后更新已读位置并重置该用户未读
+// ListMessages 校验是成员；拉取后更新已读位置并重置该用户未读；富化 sender 信息
 func (s *chatGroupService) ListMessages(ctx context.Context, userID, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error) {
 	if page < 1 {
 		page = 1
@@ -341,6 +344,27 @@ func (s *chatGroupService) ListMessages(ctx context.Context, userID, groupID uin
 			s.logger.Warn("reset group unread failed", "error", err)
 		}
 	}
+	// 富化 sender 信息
+	if len(list) > 0 && s.userRepo != nil {
+		senderIDs := make([]uint64, 0, len(list))
+		seen := make(map[uint64]struct{})
+		for _, msg := range list {
+			if _, ok := seen[msg.SenderID]; !ok {
+				seen[msg.SenderID] = struct{}{}
+				senderIDs = append(senderIDs, msg.SenderID)
+			}
+		}
+		userMap, err := s.userRepo.GetByIDs(ctx, senderIDs)
+		if err != nil {
+			s.logger.Warn("batch get senders failed", "error", err)
+		} else {
+			for _, msg := range list {
+				if u, ok := userMap[msg.SenderID]; ok {
+					msg.Sender = u
+				}
+			}
+		}
+	}
 	return list, total, nil
 }
 
@@ -351,7 +375,62 @@ func (s *chatGroupService) ListMyGroups(ctx context.Context, userID uint64, page
 	if size <= 0 || size > 100 {
 		size = 20
 	}
-	return s.groupRepo.ListGroupsByUser(ctx, userID, page, size)
+	list, total, err := s.groupRepo.ListGroupsByUser(ctx, userID, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(list) == 0 {
+		return list, total, nil
+	}
+
+	// 批量获取最后消息
+	groupIDs := make([]uint64, 0, len(list))
+	for _, g := range list {
+		groupIDs = append(groupIDs, g.ID)
+	}
+	lastMsgs, err := s.groupRepo.GetLastMessages(ctx, groupIDs)
+	if err != nil {
+		s.logger.Warn("get group last messages failed", "error", err)
+	}
+
+	// 从 Redis 获取未读数
+	unreadMap, err := s.onlineRepo.GetAllGroupUnread(ctx, userID)
+	if err != nil {
+		s.logger.Warn("get group unread counts failed", "error", err)
+		unreadMap = map[uint64]int64{}
+	}
+
+	// 收集 sender ID 批量查询
+	userIDSet := make(map[uint64]struct{})
+	for _, m := range lastMsgs {
+		userIDSet[m.SenderID] = struct{}{}
+	}
+	userIDs := make([]uint64, 0, len(userIDSet))
+	for id := range userIDSet {
+		userIDs = append(userIDs, id)
+	}
+	userMap := map[uint64]*model.User{}
+	if len(userIDs) > 0 && s.userRepo != nil {
+		um, err := s.userRepo.GetByIDs(ctx, userIDs)
+		if err != nil {
+			s.logger.Warn("batch get group msg senders failed", "error", err)
+		} else {
+			userMap = um
+		}
+	}
+
+	// 填充富字段
+	for _, g := range list {
+		g.UnreadCount = int(unreadMap[g.ID])
+		if m, ok := lastMsgs[g.ID]; ok {
+			if u, ok := userMap[m.SenderID]; ok {
+				m.Sender = u
+			}
+			g.LastMessage = m
+		}
+	}
+
+	return list, total, nil
 }
 
 func (s *chatGroupService) GetUnreadCounts(ctx context.Context, userID uint64) (map[uint64]int64, error) {

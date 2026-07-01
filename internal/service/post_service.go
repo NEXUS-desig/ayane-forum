@@ -34,6 +34,8 @@ type postService struct {
 	catRepo  repository.CategoryRepository
 	userRepo repository.UserRepository
 	subRepo  repository.SubscriptionRepository
+	likeRepo repository.LikeRepository
+	favRepo  repository.FavoriteRepository
 	rdb      *redis.Client
 	logger   *slog.Logger
 	audit    AuditService
@@ -45,13 +47,15 @@ func (s *postService) SetAudit(audit AuditService) {
 }
 
 // NewPostService 创建帖子服务
-func NewPostService(db *gorm.DB, postRepo repository.PostRepository, catRepo repository.CategoryRepository, userRepo repository.UserRepository, subRepo repository.SubscriptionRepository, rdb *redis.Client) PostService {
+func NewPostService(db *gorm.DB, postRepo repository.PostRepository, catRepo repository.CategoryRepository, userRepo repository.UserRepository, subRepo repository.SubscriptionRepository, likeRepo repository.LikeRepository, favRepo repository.FavoriteRepository, rdb *redis.Client) PostService {
 	return &postService{
 		db:       db,
 		postRepo: postRepo,
 		catRepo:  catRepo,
 		userRepo: userRepo,
 		subRepo:  subRepo,
+		likeRepo: likeRepo,
+		favRepo:  favRepo,
 		rdb:      rdb,
 		logger:   slog.Default(),
 	}
@@ -174,6 +178,24 @@ func (s *postService) Get(ctx context.Context, postID uint64, viewerID uint64) (
 	}
 	if p == nil {
 		return nil, apperr.ErrNotFound
+	}
+	// 填充当前用户的互动状态
+	if viewerID > 0 {
+		if s.likeRepo != nil {
+			if liked, err := s.likeRepo.IsPostLiked(ctx, viewerID, postID); err == nil {
+				p.Liked = liked
+			}
+		}
+		if s.favRepo != nil {
+			if fav, err := s.favRepo.IsFavorited(ctx, viewerID, postID); err == nil {
+				p.Favorited = fav
+			}
+		}
+		if s.subRepo != nil {
+			if sub, err := s.subRepo.IsPostSubscribed(ctx, viewerID, postID); err == nil {
+				p.Subscribed = sub
+			}
+		}
 	}
 	// 浏览计数：Redis 限流，5 分钟内同一用户重复访问只计一次
 	if viewerID > 0 {

@@ -30,4 +30,8 @@ type Post struct {
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
 	DeletedAt       gorm.DeletedAt `gorm:"index" json:"-"`
+	// 当前用户互动状态（service 层填充，非数据库字段）
+	Liked      bool `gorm:"-" json:"liked"`
+	Favorited  bool `gorm:"-" json:"favorited"`
+	Subscribed bool `gorm:"-" json:"subscribed"`
 }

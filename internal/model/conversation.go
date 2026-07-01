@@ -12,6 +12,12 @@ type Conversation struct {
 	LastMessageAt time.Time `gorm:"column:last_message_at;index:idx_last_msg_at" json:"last_message_at"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+
+	// 富字段（service 层填充，非数据库字段）
+	LastMessage     string `gorm:"-" json:"last_message"`
+	UnreadCount     int    `gorm:"-" json:"unread_count"`
+	OtherUser       *User  `gorm:"-" json:"other_user,omitempty"`
+	LastMessageUser *User  `gorm:"-" json:"last_message_user,omitempty"`
 }
 
 // Message 单聊消息，read_at 为 null 表示未读
@@ -23,4 +29,7 @@ type Message struct {
 	ReadAt         *time.Time `gorm:"column:read_at" json:"read_at"`
 	CreatedAt      time.Time  `gorm:"index:idx_conv_created,priority:2" json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
+
+	// 富字段（service 层填充，非数据库字段）
+	IsRead bool `gorm:"-" json:"is_read"`
 }

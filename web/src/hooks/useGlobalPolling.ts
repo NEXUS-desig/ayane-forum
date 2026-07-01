@@ -33,20 +33,24 @@ export function useGlobalPolling() {
       /* 静默 */
     }
   }
-  // 私信未读
+  // 私信未读（后端返回 map[convID]→count，求和得总数）
   const pollConv = async () => {
     try {
       const res = await conversationApi.unread()
-      setUnreadRef.current('messageUnread', res.data.count || 0)
+      const map = res.data || {}
+      const total = Object.values(map).reduce((sum, n) => sum + n, 0)
+      setUnreadRef.current('messageUnread', total)
     } catch {
       /* 静默 */
     }
   }
-  // 群聊未读
+  // 群聊未读（后端返回 map[groupID]→count，求和得总数）
   const pollGroup = async () => {
     try {
       const res = await groupApi.groupUnread()
-      setUnreadRef.current('groupUnread', res.data.total || 0)
+      const map = res.data || {}
+      const total = Object.values(map).reduce((sum, n) => sum + n, 0)
+      setUnreadRef.current('groupUnread', total)
     } catch {
       /* 静默 */
     }

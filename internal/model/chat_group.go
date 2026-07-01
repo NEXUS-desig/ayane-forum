@@ -13,6 +13,10 @@ type ChatGroup struct {
 	LastMessageAt time.Time `gorm:"index;not null" json:"last_message_at"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+
+	// 富字段（service 层填充，非数据库字段）
+	UnreadCount int               `gorm:"-" json:"unread_count,omitempty"`
+	LastMessage *ChatGroupMessage `gorm:"-" json:"last_message,omitempty"`
 }
 
 // ChatGroupMember 群成员
@@ -32,6 +36,9 @@ type ChatGroupMessage struct {
 	Content   string    `gorm:"type:text;not null" json:"content"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// 富字段（service 层填充，非数据库字段）
+	Sender *User `gorm:"-" json:"sender,omitempty"`
 }
 
 // 群成员角色（与 user.go 的站点角色常量区分，加 Group 前缀）

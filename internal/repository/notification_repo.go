@@ -57,7 +57,7 @@ func (r *notificationRepository) GetByID(ctx context.Context, id uint64) (*model
 func (r *notificationRepository) ListUnread(ctx context.Context, userID uint64, page, size int) ([]*model.Notification, int64, error) {
 	var list []*model.Notification
 	var total int64
-	q := r.db.WithContext(ctx).Model(&model.Notification{}).Where("user_id = ? AND read = ?", userID, false)
+	q := r.db.WithContext(ctx).Model(&model.Notification{}).Where("user_id = ? AND `read` = ?", userID, false)
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -72,19 +72,19 @@ func (r *notificationRepository) ListUnread(ctx context.Context, userID uint64, 
 func (r *notificationRepository) MarkRead(ctx context.Context, id, userID uint64) error {
 	return r.db.WithContext(ctx).Model(&model.Notification{}).
 		Where("id = ? AND user_id = ?", id, userID).
-		Update("read", true).Error
+		Update("`read`", true).Error
 }
 
 func (r *notificationRepository) MarkAllRead(ctx context.Context, userID uint64) error {
 	return r.db.WithContext(ctx).Model(&model.Notification{}).
-		Where("user_id = ? AND read = ?", userID, false).
-		Update("read", true).Error
+		Where("user_id = ? AND `read` = ?", userID, false).
+		Update("`read`", true).Error
 }
 
 func (r *notificationRepository) CountUnread(ctx context.Context, userID uint64) (int64, error) {
 	var count int64
 	err := r.db.WithContext(ctx).Model(&model.Notification{}).
-		Where("user_id = ? AND read = ?", userID, false).
+		Where("user_id = ? AND `read` = ?", userID, false).
 		Count(&count).Error
 	return count, err
 }
@@ -92,7 +92,7 @@ func (r *notificationRepository) CountUnread(ctx context.Context, userID uint64)
 // DeleteOldRead 删除已读且早于 before 的通知，返回删除行数
 func (r *notificationRepository) DeleteOldRead(ctx context.Context, before time.Time) (int64, error) {
 	res := r.db.WithContext(ctx).
-		Where("read = ? AND created_at < ?", true, before).
+		Where("`read` = ? AND created_at < ?", true, before).
 		Delete(&model.Notification{})
 	return res.RowsAffected, res.Error
 }

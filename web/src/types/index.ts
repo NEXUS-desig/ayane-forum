@@ -113,7 +113,8 @@ export interface Message {
   conversation_id: number
   sender_id: number
   content: string
-  is_read: boolean
+  read_at?: string | null
+  is_read?: boolean
   created_at: string
 }
 
@@ -121,13 +122,13 @@ export interface Message {
 export interface ChatGroup {
   id: number
   name: string
-  avatar: string
+  avatar_color: string
   owner_id: number
   member_count: number
-  description: string
+  announcement?: string | null
+  last_message_at: string
   created_at: string
   // 当前用户相关
-  role?: number // 0 普通 / 1 管理 / 2 群主
   unread_count?: number
   last_message?: GroupMessage
 }

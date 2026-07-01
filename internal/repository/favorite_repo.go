@@ -73,13 +73,13 @@ func (r *favoriteRepository) ListByUser(ctx context.Context, userID uint64, page
 		return nil, 0, err
 	}
 	var list []*model.Post
-	err := r.db.WithContext(ctx).Table("post_favorites").
-		Select("posts.*").
-		Joins("JOIN posts ON posts.id = post_favorites.post_id").
-		Where("post_favorites.user_id = ? AND posts.deleted_at IS NULL", userID).
-		Order("post_favorites.created_at DESC").
-		Offset((page - 1) * size).Limit(size).
-		Find(&list).Error
+	err := r.db.WithContext(ctx).
+		Raw(`SELECT posts.* FROM post_favorites
+		     JOIN posts ON posts.id = post_favorites.post_id
+		     WHERE post_favorites.user_id = ? AND posts.deleted_at IS NULL
+		     ORDER BY post_favorites.created_at DESC
+		     LIMIT ? OFFSET ?`, userID, size, (page-1)*size).
+		Scan(&list).Error
 	if err != nil {
 		return nil, 0, err
 	}

@@ -165,7 +165,77 @@ func (s *conversationService) ListConversations(ctx context.Context, userID uint
 	if size <= 0 || size > 50 {
 		size = 20
 	}
-	return s.convRepo.ListByUser(ctx, userID, page, size)
+	list, total, err := s.convRepo.ListByUser(ctx, userID, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(list) == 0 {
+		return list, total, nil
+	}
+
+	// 收集会话 ID
+	convIDs := make([]uint64, 0, len(list))
+	for _, c := range list {
+		convIDs = append(convIDs, c.ID)
+	}
+
+	// 批量获取最后消息
+	lastMsgs, err := s.convRepo.GetLastMessages(ctx, convIDs)
+	if err != nil {
+		s.logger.Warn("get last messages failed", "error", err)
+	}
+
+	// 从 Redis 获取未读数 map[conversationID]int64
+	unreadMap, err := s.onlineRepo.GetAllUnread(ctx, userID)
+	if err != nil {
+		s.logger.Warn("get unread counts failed", "error", err)
+		unreadMap = map[uint64]int64{}
+	}
+
+	// 收集需要查询的用户 ID（对方用户 + 最后消息发送者）
+	userIDSet := make(map[uint64]struct{})
+	for _, c := range list {
+		peerID := c.User2ID
+		if userID == c.User2ID {
+			peerID = c.User1ID
+		}
+		userIDSet[peerID] = struct{}{}
+	}
+	for _, m := range lastMsgs {
+		userIDSet[m.SenderID] = struct{}{}
+	}
+	userIDs := make([]uint64, 0, len(userIDSet))
+	for id := range userIDSet {
+		userIDs = append(userIDs, id)
+	}
+	userMap, err := s.userRepo.GetByIDs(ctx, userIDs)
+	if err != nil {
+		s.logger.Warn("batch get users failed", "error", err)
+		userMap = map[uint64]*model.User{}
+	}
+
+	// 填充富字段
+	for _, c := range list {
+		// 对方用户
+		peerID := c.User2ID
+		if userID == c.User2ID {
+			peerID = c.User1ID
+		}
+		if u, ok := userMap[peerID]; ok {
+			c.OtherUser = u
+		}
+		// 最后消息
+		if m, ok := lastMsgs[c.ID]; ok {
+			c.LastMessage = m.Content
+			if u, ok := userMap[m.SenderID]; ok {
+				c.LastMessageUser = u
+			}
+		}
+		// 未读数
+		c.UnreadCount = int(unreadMap[c.ID])
+	}
+
+	return list, total, nil
 }
 
 func (s *conversationService) ListMessages(ctx context.Context, userID, conversationID uint64, page, size int) ([]*model.Message, int64, error) {
@@ -197,6 +267,10 @@ func (s *conversationService) ListMessages(ctx context.Context, userID, conversa
 	if err != nil {
 		s.logger.Error("list messages failed", "error", err)
 		return nil, 0, apperr.ErrInternal
+	}
+	// 填充 IsRead 富字段
+	for _, m := range list {
+		m.IsRead = m.ReadAt != nil
 	}
 	return list, total, nil
 }

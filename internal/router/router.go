@@ -59,7 +59,7 @@ func New(deps Deps) *gin.Engine {
 	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer)
 	userSvc := service.NewUserService(deps.DB, userRepo)
 	catSvc := service.NewCategoryService(deps.DB, catRepo)
-	postSvc := service.NewPostService(deps.DB, postRepo, catRepo, userRepo, subRepo, deps.Redis)
+	postSvc := service.NewPostService(deps.DB, postRepo, catRepo, userRepo, subRepo, likeRepo, favRepo, deps.Redis)
 
 	// 通知服务（实现 Notifier 接口，替换 Plan 4/5 的 NoopNotifier）
 	notifySvc := service.NewNotificationService(deps.DB, notifyRepo, postRepo, subRepo)
@@ -73,7 +73,7 @@ func New(deps Deps) *gin.Engine {
 	convSvc := service.NewConversationService(deps.DB, convRepo, onlineRepo, userRepo)
 
 	// 业务服务层（Plan 8：群聊）
-	groupSvc := service.NewChatGroupService(deps.DB, groupRepo, onlineRepo)
+	groupSvc := service.NewChatGroupService(deps.DB, groupRepo, onlineRepo, userRepo)
 
 	// 注入审计服务到各业务 service（setter 注入，构造函数签名不变）
 	if deps.AuditSvc != nil {

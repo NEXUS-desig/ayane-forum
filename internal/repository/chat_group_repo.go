@@ -28,10 +28,14 @@ type ChatGroupRepository interface {
 	// 消息
 	CreateMessage(ctx context.Context, tx *gorm.DB, m *model.ChatGroupMessage) error
 	ListMessages(ctx context.Context, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error)
+	// GetLastMessages 批量获取多个群的最后一条消息，返回 map[groupID]*ChatGroupMessage
+	GetLastMessages(ctx context.Context, groupIDs []uint64) (map[uint64]*model.ChatGroupMessage, error)
 	CountMessages(ctx context.Context, groupID uint64) (int64, error)
 	DeleteMessagesByGroup(ctx context.Context, tx *gorm.DB, groupID uint64) error
 	// 我的群
 	ListGroupsByUser(ctx context.Context, userID uint64, page, size int) ([]*model.ChatGroup, int64, error)
+	// ListMemberUsers 通过 JOIN users 查询群成员对应的用户列表（按角色降序、入群时间升序）
+	ListMemberUsers(ctx context.Context, groupID uint64, page, size int) ([]*model.User, int64, error)
 }
 
 type chatGroupRepository struct {
@@ -165,6 +169,32 @@ func (r *chatGroupRepository) ListMessages(ctx context.Context, groupID uint64, 
 	return list, total, nil
 }
 
+// GetLastMessages 批量获取多个群的最后一条消息（按 id 最大）。
+// 返回 map[groupID]*ChatGroupMessage，无消息的群不在 map 中。
+func (r *chatGroupRepository) GetLastMessages(ctx context.Context, groupIDs []uint64) (map[uint64]*model.ChatGroupMessage, error) {
+	m := make(map[uint64]*model.ChatGroupMessage, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return m, nil
+	}
+	var list []*model.ChatGroupMessage
+	err := r.db.WithContext(ctx).
+		Raw(`SELECT m.* FROM chat_group_messages m
+		     INNER JOIN (
+		         SELECT group_id, MAX(id) AS max_id
+		         FROM chat_group_messages
+		         WHERE group_id IN (?)
+		         GROUP BY group_id
+		     ) latest ON m.id = latest.max_id`, groupIDs).
+		Scan(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, msg := range list {
+		m[msg.GroupID] = msg
+	}
+	return m, nil
+}
+
 func (r *chatGroupRepository) CountMessages(ctx context.Context, groupID uint64) (int64, error) {
 	var n int64
 	if err := r.db.WithContext(ctx).Model(&model.ChatGroupMessage{}).
@@ -193,6 +223,30 @@ func (r *chatGroupRepository) ListGroupsByUser(ctx context.Context, userID uint6
 	}
 	if err := q.Order("chat_groups.last_message_at DESC").
 		Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
+		return nil, 0, err
+	}
+	return list, total, nil
+}
+
+// ListMemberUsers 通过 JOIN users 查询群成员对应的用户列表（按角色降序、入群时间升序）。
+// 软删除用户（users.deleted_at IS NULL）自动过滤。
+func (r *chatGroupRepository) ListMemberUsers(ctx context.Context, groupID uint64, page, size int) ([]*model.User, int64, error) {
+	var total int64
+	if err := r.db.WithContext(ctx).Model(&model.ChatGroupMember{}).
+		Joins("JOIN users ON users.id = chat_group_members.user_id").
+		Where("chat_group_members.group_id = ? AND users.deleted_at IS NULL", groupID).
+		Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var list []*model.User
+	err := r.db.WithContext(ctx).
+		Raw(`SELECT users.* FROM chat_group_members
+		     JOIN users ON users.id = chat_group_members.user_id
+		     WHERE chat_group_members.group_id = ? AND users.deleted_at IS NULL
+		     ORDER BY chat_group_members.role DESC, chat_group_members.joined_at ASC
+		     LIMIT ? OFFSET ?`, groupID, size, (page-1)*size).
+		Scan(&list).Error
+	if err != nil {
 		return nil, 0, err
 	}
 	return list, total, nil

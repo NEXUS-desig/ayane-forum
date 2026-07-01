@@ -19,6 +19,8 @@ type ConversationRepository interface {
 
 	CreateMessage(ctx context.Context, tx *gorm.DB, m *model.Message) error
 	ListMessages(ctx context.Context, conversationID uint64, page, size int) ([]*model.Message, int64, error)
+	// GetLastMessages 批量获取多个会话的最后一条消息，返回 map[conversationID]*Message
+	GetLastMessages(ctx context.Context, conversationIDs []uint64) (map[uint64]*model.Message, error)
 	// MarkMessagesRead 将会话中对方发的未读消息标记已读，返回受影响行数
 	MarkMessagesRead(ctx context.Context, tx *gorm.DB, conversationID, receiverID uint64, t time.Time) (int64, error)
 	// CountUnreadByUser 从 MySQL 重算用户在各会话的未读数 map[conversationID]int64
@@ -101,6 +103,32 @@ func (r *conversationRepository) ListMessages(ctx context.Context, conversationI
 		return nil, 0, err
 	}
 	return list, total, nil
+}
+
+// GetLastMessages 批量获取多个会话的最后一条消息（按 id 最大）。
+// 返回 map[conversationID]*Message，无消息的会话不在 map 中。
+func (r *conversationRepository) GetLastMessages(ctx context.Context, conversationIDs []uint64) (map[uint64]*model.Message, error) {
+	m := make(map[uint64]*model.Message, len(conversationIDs))
+	if len(conversationIDs) == 0 {
+		return m, nil
+	}
+	var list []*model.Message
+	err := r.db.WithContext(ctx).
+		Raw(`SELECT m.* FROM messages m
+		     INNER JOIN (
+		         SELECT conversation_id, MAX(id) AS max_id
+		         FROM messages
+		         WHERE conversation_id IN (?)
+		         GROUP BY conversation_id
+		     ) latest ON m.id = latest.max_id`, conversationIDs).
+		Scan(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, msg := range list {
+		m[msg.ConversationID] = msg
+	}
+	return m, nil
 }
 
 func (r *conversationRepository) MarkMessagesRead(ctx context.Context, tx *gorm.DB, conversationID, receiverID uint64, t time.Time) (int64, error) {
