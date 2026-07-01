@@ -60,9 +60,9 @@ func (h *CommentHandler) Delete(c *gin.Context) {
 
 // ListByPost 列出帖子主楼层评论
 func (h *CommentHandler) ListByPost(c *gin.Context) {
-	postID, err := strconv.ParseUint(c.Param("post_id"), 10, 64)
+	postID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid post_id"})
+		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid post id"})
 		return
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -77,9 +77,9 @@ func (h *CommentHandler) ListByPost(c *gin.Context) {
 
 // ListReplies 列出楼中楼回复
 func (h *CommentHandler) ListReplies(c *gin.Context) {
-	parentID, err := strconv.ParseUint(c.Param("parent_id"), 10, 64)
+	parentID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid parent_id"})
+		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid parent id"})
 		return
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))

@@ -49,6 +49,7 @@ func main() {
 		&model.User{},
 		&model.Category{},
 		&model.Post{},
+		&model.Comment{},
 	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
 		os.Exit(1)

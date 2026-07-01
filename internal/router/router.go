@@ -32,12 +32,16 @@ func New(deps Deps) *gin.Engine {
 	userRepo := repository.NewUserRepository(deps.DB)
 	catRepo := repository.NewCategoryRepository(deps.DB)
 	postRepo := repository.NewPostRepository(deps.DB)
+	commentRepo := repository.NewCommentRepository(deps.DB)
 
 	// 业务服务层
 	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer)
 	userSvc := service.NewUserService(deps.DB, userRepo)
 	catSvc := service.NewCategoryService(deps.DB, catRepo)
 	postSvc := service.NewPostService(deps.DB, postRepo, catRepo, userRepo, deps.Redis)
+	// notifier 占位，Plan 6 替换为真实实现
+	notifier := &service.NoopNotifier{Logger: deps.Logger}
+	commentSvc := service.NewCommentService(deps.DB, commentRepo, postRepo, userRepo, notifier)
 
 	// HTTP 处理器层
 	health := handler.NewHealthHandler(deps.DB, deps.Redis)
@@ -45,6 +49,7 @@ func New(deps Deps) *gin.Engine {
 	userH := handler.NewUserHandler(userSvc)
 	catH := handler.NewCategoryHandler(catSvc)
 	postH := handler.NewPostHandler(postSvc)
+	commentH := handler.NewCommentHandler(commentSvc)
 
 	// 路由注册
 	r.GET("/health", health.Health)
@@ -72,6 +77,12 @@ func New(deps Deps) *gin.Engine {
 			authed.POST("/posts", postH.Create)
 			authed.PUT("/posts/:id", postH.Update)
 			authed.DELETE("/posts/:id", postH.Delete)
+
+			// 评论与楼中楼
+			authed.POST("/comments", commentH.Create)
+			authed.DELETE("/comments/:id", commentH.Delete)
+			authed.GET("/posts/:id/comments", commentH.ListByPost)
+			authed.GET("/comments/:id/replies", commentH.ListReplies)
 
 			// 版主及以上
 			mod := authed.Group("")
