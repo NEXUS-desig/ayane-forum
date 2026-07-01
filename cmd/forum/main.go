@@ -12,6 +12,7 @@ import (
 
 	"forum/internal/config"
 	"forum/internal/model"
+	"forum/internal/repository"
 	"forum/internal/router"
 	"forum/internal/service"
 	"forum/pkg/auth"
@@ -61,6 +62,7 @@ func main() {
 		&model.ChatGroup{},
 		&model.ChatGroupMember{},
 		&model.ChatGroupMessage{},
+		&model.AuditLog{}, // Plan 9：审计日志
 	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
 		os.Exit(1)
@@ -84,11 +86,16 @@ func main() {
 		Issuer: cfg.JWT.Issuer,
 	}
 
+	// Plan 9：构造审计服务（异步 channel 写入 audit_logs）
+	auditRepo := repository.NewAuditRepository(gormDB)
+	auditSvc := service.NewAuditService(auditRepo, lg)
+
 	r := router.New(router.Deps{
 		DB:        gormDB,
 		Redis:     rdb,
 		Logger:    lg,
 		JWTIssuer: jwtIssuer,
+		AuditSvc:  auditSvc,
 	})
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Server.Port),
@@ -113,5 +120,14 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		lg.Error("shutdown failed", "error", err)
 	}
+	// 排空审计 channel 中剩余日志后再退出消费 goroutine
+	auditSvc.Close()
+	lg.Info("audit service closed")
+
+	// 关闭数据库与 Redis 连接
+	if sqlDB, err := gormDB.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
+	_ = rdb.Close()
 	lg.Info("server stopped")
 }
