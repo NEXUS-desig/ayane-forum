@@ -50,6 +50,11 @@ func main() {
 		&model.Category{},
 		&model.Post{},
 		&model.Comment{},
+		&model.PostLike{},
+		&model.CommentLike{},
+		&model.PostFavorite{},
+		&model.CategorySubscription{},
+		&model.PostSubscription{},
 	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
 		os.Exit(1)

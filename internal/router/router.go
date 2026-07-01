@@ -43,6 +43,14 @@ func New(deps Deps) *gin.Engine {
 	notifier := &service.NoopNotifier{Logger: deps.Logger}
 	commentSvc := service.NewCommentService(deps.DB, commentRepo, postRepo, userRepo, notifier)
 
+	// 数据访问层（Plan 5：点赞 / 收藏 / 订阅）
+	likeRepo := repository.NewLikeRepository(deps.DB)
+	favRepo := repository.NewFavoriteRepository(deps.DB)
+	subRepo := repository.NewSubscriptionRepository(deps.DB)
+
+	// 业务服务层（Plan 5）— 复用上面的 postRepo / commentRepo / catRepo / notifier
+	interactionSvc := service.NewInteractionService(deps.DB, likeRepo, favRepo, subRepo, postRepo, commentRepo, catRepo, notifier)
+
 	// HTTP 处理器层
 	health := handler.NewHealthHandler(deps.DB, deps.Redis)
 	authH := handler.NewAuthHandler(authSvc)
@@ -50,6 +58,7 @@ func New(deps Deps) *gin.Engine {
 	catH := handler.NewCategoryHandler(catSvc)
 	postH := handler.NewPostHandler(postSvc)
 	commentH := handler.NewCommentHandler(commentSvc)
+	interactionH := handler.NewInteractionHandler(interactionSvc)
 
 	// 路由注册
 	r.GET("/health", health.Health)
@@ -83,6 +92,24 @@ func New(deps Deps) *gin.Engine {
 			authed.DELETE("/comments/:id", commentH.Delete)
 			authed.GET("/posts/:id/comments", commentH.ListByPost)
 			authed.GET("/comments/:id/replies", commentH.ListReplies)
+
+			// 点赞（帖子 / 评论）
+			authed.POST("/posts/:id/likes", interactionH.LikePost)
+			authed.DELETE("/posts/:id/likes", interactionH.UnlikePost)
+			authed.POST("/comments/:id/likes", interactionH.LikeComment)
+			authed.DELETE("/comments/:id/likes", interactionH.UnlikeComment)
+
+			// 收藏
+			authed.POST("/posts/:id/favorites", interactionH.FavoritePost)
+			authed.DELETE("/posts/:id/favorites", interactionH.UnfavoritePost)
+			authed.GET("/me/favorites", interactionH.ListFavorites)
+
+			// 订阅（版块 / 帖子）
+			authed.POST("/categories/:id/subscriptions", interactionH.SubscribeCategory)
+			authed.DELETE("/categories/:id/subscriptions", interactionH.UnsubscribeCategory)
+			authed.POST("/posts/:id/subscriptions", interactionH.SubscribePost)
+			authed.DELETE("/posts/:id/subscriptions", interactionH.UnsubscribePost)
+			authed.GET("/me/subscriptions/posts", interactionH.ListSubscribedPosts)
 
 			// 版主及以上
 			mod := authed.Group("")
