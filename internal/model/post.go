@@ -1,0 +1,33 @@
+package model
+
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// 帖子状态
+const (
+	PostStatusNormal  int8 = 0 // 正常
+	PostStatusLocked  int8 = 1 // 锁定
+	PostStatusEssence int8 = 2 // 精华
+)
+
+// Post 帖子表模型
+type Post struct {
+	ID              uint64         `gorm:"primaryKey;autoIncrement" json:"id"`
+	CategoryID      uint64         `gorm:"index:idx_cat_reply,priority:1" json:"category_id"`
+	UserID          uint64         `gorm:"index" json:"user_id"`
+	Title           string         `gorm:"size:100;not null" json:"title"`
+	Content         string         `gorm:"type:text" json:"content"`
+	ReplyCount      int            `gorm:"not null;default:0" json:"reply_count"`
+	ViewCount       int            `gorm:"not null;default:0" json:"view_count"`
+	LikeCount       int            `gorm:"not null;default:0" json:"like_count"`
+	FavoriteCount   int            `gorm:"not null;default:0" json:"favorite_count"`
+	LastReplyAt     time.Time      `gorm:"index:idx_cat_reply,priority:2,sort:desc" json:"last_reply_at"`
+	LastReplyUserID *uint64        `gorm:"index" json:"last_reply_user_id"`
+	Status          int8           `gorm:"not null;default:0" json:"status"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+	DeletedAt       gorm.DeletedAt `gorm:"index" json:"-"`
+}
