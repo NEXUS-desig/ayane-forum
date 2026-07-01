@@ -1,6 +1,6 @@
-# 二进制
-forum.exe
-forum
+# 二进制（锚定根目录，避免误忽略 cmd/forum/ 等同名目录）
+/forum.exe
+/forum
 *.exe
 
 # 配置（含密码，不入库）
