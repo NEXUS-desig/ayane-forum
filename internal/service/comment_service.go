@@ -25,6 +25,7 @@ type commentService struct {
 	commentRepo repository.CommentRepository
 	postRepo    repository.PostRepository
 	userRepo    repository.UserRepository
+	subRepo     repository.SubscriptionRepository
 	notifier    Notifier
 	logger      *slog.Logger
 }
@@ -35,6 +36,7 @@ func NewCommentService(
 	commentRepo repository.CommentRepository,
 	postRepo repository.PostRepository,
 	userRepo repository.UserRepository,
+	subRepo repository.SubscriptionRepository,
 	notifier Notifier,
 ) CommentService {
 	return &commentService{
@@ -42,6 +44,7 @@ func NewCommentService(
 		commentRepo: commentRepo,
 		postRepo:    postRepo,
 		userRepo:    userRepo,
+		subRepo:     subRepo,
 		notifier:    notifier,
 		logger:      slog.Default(),
 	}
@@ -93,6 +96,10 @@ func (s *commentService) Create(ctx context.Context, postID, userID, parentID ui
 		}
 		// 更新帖子回复元信息（reply_count +1, last_reply_at, last_reply_user_id）
 		if err := s.postRepo.UpdateReplyMeta(ctx, tx, postID, userID, time.Now()); err != nil {
+			return err
+		}
+		// 评论者自动订阅该帖子，供 Plan 6 通知系统使用（幂等）
+		if _, err := s.subRepo.SubscribePost(ctx, tx, userID, postID); err != nil {
 			return err
 		}
 		return nil

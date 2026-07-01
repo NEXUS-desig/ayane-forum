@@ -30,17 +30,19 @@ type postService struct {
 	postRepo repository.PostRepository
 	catRepo  repository.CategoryRepository
 	userRepo repository.UserRepository
+	subRepo  repository.SubscriptionRepository
 	rdb      *redis.Client
 	logger   *slog.Logger
 }
 
 // NewPostService 创建帖子服务
-func NewPostService(db *gorm.DB, postRepo repository.PostRepository, catRepo repository.CategoryRepository, userRepo repository.UserRepository, rdb *redis.Client) PostService {
+func NewPostService(db *gorm.DB, postRepo repository.PostRepository, catRepo repository.CategoryRepository, userRepo repository.UserRepository, subRepo repository.SubscriptionRepository, rdb *redis.Client) PostService {
 	return &postService{
 		db:       db,
 		postRepo: postRepo,
 		catRepo:  catRepo,
 		userRepo: userRepo,
+		subRepo:  subRepo,
 		rdb:      rdb,
 		logger:   slog.Default(),
 	}
@@ -75,6 +77,10 @@ func (s *postService) Create(ctx context.Context, userID, catID uint64, title, c
 			return err
 		}
 		if err := s.userRepo.IncrementCount(ctx, tx, userID, "post_count", 1); err != nil {
+			return err
+		}
+		// 发帖者自动订阅自己的帖子，供 Plan 6 通知系统使用
+		if _, err := s.subRepo.SubscribePost(ctx, tx, userID, p.ID); err != nil {
 			return err
 		}
 		post = p

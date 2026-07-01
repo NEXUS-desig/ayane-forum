@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/gin-gonic/gin"
@@ -34,22 +35,31 @@ func New(deps Deps) *gin.Engine {
 	postRepo := repository.NewPostRepository(deps.DB)
 	commentRepo := repository.NewCommentRepository(deps.DB)
 
-	// 业务服务层
-	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer)
-	userSvc := service.NewUserService(deps.DB, userRepo)
-	catSvc := service.NewCategoryService(deps.DB, catRepo)
-	postSvc := service.NewPostService(deps.DB, postRepo, catRepo, userRepo, deps.Redis)
-	// notifier 占位，Plan 6 替换为真实实现
-	notifier := &service.NoopNotifier{Logger: deps.Logger}
-	commentSvc := service.NewCommentService(deps.DB, commentRepo, postRepo, userRepo, notifier)
-
-	// 数据访问层（Plan 5：点赞 / 收藏 / 订阅）
+	// 数据访问层（Plan 5：点赞 / 收藏 / 订阅）— 提前创建，供 PostService/CommentService 自动订阅
 	likeRepo := repository.NewLikeRepository(deps.DB)
 	favRepo := repository.NewFavoriteRepository(deps.DB)
 	subRepo := repository.NewSubscriptionRepository(deps.DB)
 
-	// 业务服务层（Plan 5）— 复用上面的 postRepo / commentRepo / catRepo / notifier
-	interactionSvc := service.NewInteractionService(deps.DB, likeRepo, favRepo, subRepo, postRepo, commentRepo, catRepo, notifier)
+	// 数据访问层（Plan 6：通知）
+	notifyRepo := repository.NewNotificationRepository(deps.DB)
+
+	// 业务服务层
+	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer)
+	userSvc := service.NewUserService(deps.DB, userRepo)
+	catSvc := service.NewCategoryService(deps.DB, catRepo)
+	postSvc := service.NewPostService(deps.DB, postRepo, catRepo, userRepo, subRepo, deps.Redis)
+
+	// 通知服务（实现 Notifier 接口，替换 Plan 4/5 的 NoopNotifier）
+	notifySvc := service.NewNotificationService(deps.DB, notifyRepo, postRepo, subRepo)
+
+	commentSvc := service.NewCommentService(deps.DB, commentRepo, postRepo, userRepo, subRepo, notifySvc)
+
+	// 业务服务层（Plan 5）— 复用上面的 postRepo / commentRepo / catRepo / notifySvc
+	interactionSvc := service.NewInteractionService(deps.DB, likeRepo, favRepo, subRepo, postRepo, commentRepo, catRepo, notifySvc)
+
+	// 启动已读通知定时清理（每 24 小时，保留 90 天）
+	cleanup := service.NewCleanupService(notifyRepo)
+	cleanup.Start(context.Background())
 
 	// HTTP 处理器层
 	health := handler.NewHealthHandler(deps.DB, deps.Redis)
@@ -59,6 +69,7 @@ func New(deps Deps) *gin.Engine {
 	postH := handler.NewPostHandler(postSvc)
 	commentH := handler.NewCommentHandler(commentSvc)
 	interactionH := handler.NewInteractionHandler(interactionSvc)
+	notifyH := handler.NewNotificationHandler(notifySvc)
 
 	// 路由注册
 	r.GET("/health", health.Health)
@@ -110,6 +121,12 @@ func New(deps Deps) *gin.Engine {
 			authed.POST("/posts/:id/subscriptions", interactionH.SubscribePost)
 			authed.DELETE("/posts/:id/subscriptions", interactionH.UnsubscribePost)
 			authed.GET("/me/subscriptions/posts", interactionH.ListSubscribedPosts)
+
+			// 通知
+			authed.GET("/notifications/unread", notifyH.ListUnread)
+			authed.GET("/notifications/unread/count", notifyH.UnreadCount)
+			authed.PUT("/notifications/:id/read", notifyH.MarkRead)
+			authed.PUT("/notifications/read-all", notifyH.MarkAllRead)
 
 			// 版主及以上
 			mod := authed.Group("")
