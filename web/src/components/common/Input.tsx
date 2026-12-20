@@ -1,26 +1,27 @@
-import { InputHTMLAttributes, forwardRef } from 'react'
+import { forwardRef, type InputHTMLAttributes } from 'react'
 import clsx from 'clsx'
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label?: string
   error?: string
+  hint?: string
 }
 
 const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, className, ...rest }, ref) => {
+  ({ label, error, hint, className, ...rest }, ref) => {
     return (
       <div className="w-full">
-        {label && (
-          <label className="block mb-1.5 text-sm text-[var(--color-text-secondary)]">
-            {label}
-          </label>
-        )}
+        {label && <label className="label">{label}</label>}
         <input
           ref={ref}
           className={clsx('input-base w-full', error && '!border-[var(--color-danger)]', className)}
           {...rest}
         />
-        {error && <p className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>}
+        {error ? (
+          <p className="field-error">{error}</p>
+        ) : hint ? (
+          <p className="field-hint">{hint}</p>
+        ) : null}
       </div>
     )
   },

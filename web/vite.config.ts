@@ -6,10 +6,13 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    port: 5173,
+    host: '0.0.0.0',
+    port: 1171,
+    allowedHosts: ['mybestmc.top', 'forum.mcawa.top'],
     proxy: {
-      '/api': { target: 'http://localhost:8080', changeOrigin: true },
-      '/health': { target: 'http://localhost:8080', changeOrigin: true },
+      '/api': { target: 'http://localhost:10086', changeOrigin: true },
+      '/health': { target: 'http://localhost:10086', changeOrigin: true },
+      '/uploads': { target: 'http://localhost:10086', changeOrigin: true },
     },
   },
 })

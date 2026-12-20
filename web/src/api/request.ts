@@ -24,10 +24,17 @@ request.interceptors.response.use(
     const msg = err.response?.data?.msg || err.response?.data?.message || '请求失败，请稍后重试'
 
     if (status === 401) {
-      tokenUtil.clear()
-      toast.error('登录已过期，请重新登录')
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login'
+      // 登录/注册失败也返回 401：只有已持有 token 的会话过期才走强制登出
+      const url = err.config?.url || ''
+      const isAuthAttempt = url.includes('/login') || url.includes('/register')
+      if (tokenUtil.get() && !isAuthAttempt) {
+        tokenUtil.clear()
+        toast.error('登录已过期，请重新登录')
+        if (window.location.pathname !== '/login') {
+          window.location.href = '/login'
+        }
+      } else {
+        toast.error(msg)
       }
     } else {
       toast.error(msg)

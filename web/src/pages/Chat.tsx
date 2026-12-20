@@ -7,10 +7,17 @@ import { usePolling } from '../hooks/usePolling'
 import type { Conversation, Message, ChatGroup, GroupMessage, User } from '../types'
 import Loading from '../components/common/Loading'
 import Empty from '../components/common/Empty'
+import Avatar from '../components/common/Avatar'
+import Icon from '../components/common/Icon'
 import { formatRelative } from '../utils/format'
 import clsx from 'clsx'
 
 type SideTab = 'dm' | 'group'
+
+// 消息发送后 2 分钟内可撤回（与后端 recallTimeLimit 一致）
+function canRecall(created_at: string): boolean {
+  return Date.now() - new Date(created_at).getTime() < 2 * 60 * 1000
+}
 
 export default function Chat() {
   const user = useAuthStore((s) => s.user)
@@ -44,21 +51,26 @@ export default function Chat() {
 
   // 拉会话列表
   const loadConvs = useCallback(() => {
-    conversationApi.list().then((res) => {
-      const list = res.data?.list || []
-      setConvs(list)
-      // 同步当前激活会话信息
-      setActiveConv((cur) => (cur ? list.find((c) => c.id === cur.id) || null : cur))
-    }).catch(() => setConvs([]))
+    conversationApi
+      .list()
+      .then((res) => {
+        const list = res.data?.list || []
+        setConvs(list)
+        setActiveConv((cur) => (cur ? list.find((c) => c.id === cur.id) || cur : cur))
+      })
+      .catch(() => setConvs([]))
   }, [])
 
   // 拉群列表
   const loadGroups = useCallback(() => {
-    groupApi.listMyGroups().then((res) => {
-      const list = res.data?.list || []
-      setGroups(list)
-      setActiveGroup((cur) => (cur ? list.find((g) => g.id === cur.id) || null : cur))
-    }).catch(() => setGroups([]))
+    groupApi
+      .listMyGroups()
+      .then((res) => {
+        const list = res.data?.list || []
+        setGroups(list)
+        setActiveGroup((cur) => (cur ? list.find((g) => g.id === cur.id) || cur : cur))
+      })
+      .catch(() => setGroups([]))
   }, [])
 
   useEffect(() => {
@@ -78,14 +90,20 @@ export default function Chat() {
     try {
       const res = await conversationApi.listMessages(activeConv.id)
       setDmMessages(res.data?.list || [])
-      // 标记已读
-      if (activeConv.unread_count > 0) {
+      // 标记已读：仅当本地仍记录未读时触发，并立即清零避免轮询重复扣减
+      if ((activeConv.unread_count || 0) > 0) {
+        const count = activeConv.unread_count || 0
         conversationApi.markRead(activeConv.id).catch(() => {})
-        useNotifyStore.getState().decrement('messageUnread', activeConv.unread_count)
+        useNotifyStore.getState().decrement('messageUnread', count)
+        setActiveConv((cur) => (cur && cur.id === activeConv.id ? { ...cur, unread_count: 0 } : cur))
+        setConvs((list) => (list ? list.map((c) => (c.id === activeConv.id ? { ...c, unread_count: 0 } : c)) : list))
       }
       // 在线状态
       if (activeConv.other_user) {
-        conversationApi.isOnline(activeConv.other_user.id).then((r) => setDmOtherOnline(!!r.data.online)).catch(() => {})
+        conversationApi
+          .isOnline(activeConv.other_user.id)
+          .then((r) => setDmOtherOnline(!!r.data.online))
+          .catch(() => {})
       }
     } catch {
       /* 静默 */
@@ -108,13 +126,12 @@ export default function Chat() {
     else if (sideTab === 'group' && activeGroup) loadGroupMessages()
   }, [sideTab, activeConv, activeGroup, loadDmMessages, loadGroupMessages])
 
-  // 当前会话消息轮询（5s）
+  // 当前会话消息轮询（10s，平衡实时性与性能）
   const pollActiveMessages = useCallback(async () => {
     if (sideTab === 'dm' && activeConv) await loadDmMessages()
     else if (sideTab === 'group' && activeGroup) await loadGroupMessages()
   }, [sideTab, activeConv, activeGroup, loadDmMessages, loadGroupMessages])
-
-  usePolling(pollActiveMessages, 5000)
+  usePolling(pollActiveMessages, 10000, !!(activeConv || activeGroup))
 
   // 新消息滚动到底部
   useEffect(() => {
@@ -141,6 +158,10 @@ export default function Chat() {
     setActiveConv(null)
     setGroupMessages([])
   }
+  function closeActive() {
+    setActiveConv(null)
+    setActiveGroup(null)
+  }
 
   // 发送
   async function handleSend() {
@@ -152,10 +173,10 @@ export default function Chat() {
         const res = await conversationApi.sendMessage(activeConv.id, content)
         setDmMessages((m) => [...m, res.data])
         setInput('')
-        loadConvs() // 刷新最后消息
+        loadConvs()
       } else if (sideTab === 'group' && activeGroup) {
         const res = await groupApi.sendMessage(activeGroup.id, content)
-        setGroupMessages((m) => [...m, res.data])
+        setGroupMessages((m) => [...m, { ...res.data, sender: res.data.sender || user || undefined }])
         setInput('')
         loadGroups()
       }
@@ -166,7 +187,27 @@ export default function Chat() {
     }
   }
 
-  // 发起新私信
+  // 撤回消息
+  async function handleRecall(msgId: number) {
+    try {
+      if (sideTab === 'dm' && activeConv) {
+        await conversationApi.recallMessage(msgId)
+        setDmMessages((list) =>
+          list.map((m) => (m.id === msgId ? { ...m, recalled_at: new Date().toISOString(), content: '' } : m)),
+        )
+      } else if (sideTab === 'group' && activeGroup) {
+        await groupApi.recallMessage(activeGroup.id, msgId)
+        setGroupMessages((list) =>
+          list.map((m) => (m.id === msgId ? { ...m, recalled_at: new Date().toISOString(), content: '' } : m)),
+        )
+      }
+      toast.success('已撤回')
+    } catch {
+      /* 拦截器已处理 */
+    }
+  }
+
+  // 发起私信
   async function handleStartDm() {
     const uid = Number(newDmUserId)
     if (!uid) {
@@ -177,7 +218,6 @@ export default function Chat() {
       const res = await conversationApi.getOrCreate(uid)
       setShowNewDm(false)
       setNewDmUserId('')
-      // 刷新列表并选中
       await loadConvs()
       selectConv(res.data)
       setSideTab('dm')
@@ -193,7 +233,11 @@ export default function Chat() {
       return
     }
     try {
-      const res = await groupApi.create({ name: newGroupName.trim(), avatar_color: '#7c3aed', description: newGroupDesc.trim() })
+      const res = await groupApi.create({
+        name: newGroupName.trim(),
+        avatar_color: '#2f8cff',
+        description: newGroupDesc.trim(),
+      })
       setShowNewGroup(false)
       setNewGroupName('')
       setNewGroupDesc('')
@@ -206,169 +250,223 @@ export default function Chat() {
     }
   }
 
+  const hasActive = !!(activeConv || activeGroup)
+  const dmUnreadTotal = (convs || []).reduce((s, c) => s + (c.unread_count || 0), 0)
+  const groupUnreadTotal = (groups || []).reduce((s, g) => s + (g.unread_count || 0), 0)
+
   return (
-    <div className="h-[calc(100vh-5rem)] flex flex-col">
-      <h1 className="text-xl font-bold text-[var(--color-text-primary)] mb-3 shrink-0">消息</h1>
-      <div className="flex-1 min-h-0 card overflow-hidden flex">
+    <div className="page-enter">
+      <div className="flex items-end justify-between gap-4 mb-4">
+        <div>
+          <div className="eyebrow mb-1.5">// MESSAGES</div>
+          <h1 className="page-title">消息</h1>
+        </div>
+        <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+          <span className="dot text-[var(--color-accent-online)]" />
+          在线状态每 30 秒更新
+        </div>
+      </div>
+
+      <div className={clsx('panel chat-shell', hasActive && 'has-active')}>
         {/* 左侧：会话/群列表 */}
-        <aside className="w-64 shrink-0 border-r border-[var(--color-border)] flex flex-col">
-          {/* tab */}
-          <div className="flex border-b border-[var(--color-border)]">
-            <button
-              onClick={() => switchTab('dm')}
-              className={clsx(
-                'flex-1 py-2 text-sm relative',
-                sideTab === 'dm'
-                  ? 'text-[var(--color-primary-glow)]'
-                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]',
-              )}
-            >
-              私信
-              {sideTab === 'dm' && (
-                <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--color-primary)]" />
-              )}
-            </button>
-            <button
-              onClick={() => switchTab('group')}
-              className={clsx(
-                'flex-1 py-2 text-sm relative',
-                sideTab === 'group'
-                  ? 'text-[var(--color-primary-glow)]'
-                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]',
-              )}
-            >
-              群聊
-              {sideTab === 'group' && (
-                <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--color-primary)]" />
-              )}
-            </button>
+        <aside className="chat-side">
+          <div className="flex border-b border-[var(--color-border)] px-2 pt-2 gap-1">
+            {([
+              ['dm', '私信', dmUnreadTotal],
+              ['group', '群聊', groupUnreadTotal],
+            ] as [SideTab, string, number][]).map(([key, label, unread]) => (
+              <button
+                key={key}
+                onClick={() => switchTab(key)}
+                className={clsx(
+                  'relative flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[13px] font-semibold rounded-t-[8px] transition-colors',
+                  sideTab === key
+                    ? 'text-[var(--color-primary)]'
+                    : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]',
+                )}
+              >
+                {label}
+                {unread > 0 && <span className="badge-count">{unread > 99 ? '99+' : unread}</span>}
+                {sideTab === key && (
+                  <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-[var(--color-primary)]" />
+                )}
+              </button>
+            ))}
           </div>
 
-          {/* 操作按钮 */}
-          <div className="p-2 border-b border-[var(--color-border)]">
+          <div className="p-2.5 border-b border-[var(--color-border)]">
             {sideTab === 'dm' ? (
-              <button onClick={() => setShowNewDm(true)} className="btn-ghost w-full text-sm">
-                + 发起私信
+              <button onClick={() => setShowNewDm(true)} className="btn-outline w-full !py-2 !text-xs">
+                <Icon name="plus" className="w-3.5 h-3.5" />
+                发起私信
               </button>
             ) : (
-              <button onClick={() => setShowNewGroup(true)} className="btn-ghost w-full text-sm">
-                + 创建群
+              <button onClick={() => setShowNewGroup(true)} className="btn-outline w-full !py-2 !text-xs">
+                <Icon name="plus" className="w-3.5 h-3.5" />
+                创建群聊
               </button>
             )}
           </div>
 
-          {/* 列表 */}
-          <div className="flex-1 overflow-y-auto">
+          <div className="chat-list">
             {sideTab === 'dm' ? (
               convs === null ? (
-                <Loading />
+                <Loading label="加载会话" />
               ) : convs.length === 0 ? (
-                <p className="text-xs text-[var(--color-text-muted)] text-center py-6">暂无私信</p>
+                <Empty title="暂无会话" description="点击上方按钮发起私信" />
               ) : (
-                convs.map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => selectConv(c)}
-                    className={clsx(
-                      'w-full text-left px-3 py-2 border-b border-[var(--color-border)] hover:bg-[var(--color-bg-hover)] transition-colors',
-                      activeConv?.id === c.id && 'bg-[var(--color-primary)]/10',
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm text-[var(--color-text-primary)] truncate">
-                        {c.other_user?.nickname || c.other_user?.username || '未知用户'}
-                      </span>
-                      {c.unread_count > 0 && (
-                        <span className="text-xs bg-[var(--color-danger)] text-white rounded-full px-1.5 py-0.5 shrink-0">
-                          {c.unread_count > 99 ? '99+' : c.unread_count}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-[var(--color-text-muted)] truncate mt-0.5">
-                      {c.last_message || '暂无消息'}
-                    </p>
-                  </button>
-                ))
+                convs.map((c) => {
+                  const other = c.other_user
+                  const active = activeConv?.id === c.id
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() => selectConv(c)}
+                      className={clsx('chat-conv', active && 'is-active')}
+                    >
+                      <Avatar user={other} size={40} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13.5px] font-semibold text-[var(--color-text-primary)] truncate">
+                            {other?.nickname || other?.username || '未知用户'}
+                          </span>
+                          <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">
+                            {c.last_message_at ? formatRelative(c.last_message_at) : ''}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                          <span className="text-xs text-[var(--color-text-muted)] truncate">
+                            {c.last_message || '暂无消息'}
+                          </span>
+                          {(c.unread_count || 0) > 0 && (
+                            <span className="badge-count shrink-0">
+                              {c.unread_count! > 99 ? '99+' : c.unread_count}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })
               )
             ) : groups === null ? (
-              <Loading />
+              <Loading label="加载群聊" />
             ) : groups.length === 0 ? (
-              <p className="text-xs text-[var(--color-text-muted)] text-center py-6">暂无群聊</p>
+              <Empty title="还没有群聊" description="点击上方按钮创建群聊" />
             ) : (
-              groups.map((g) => (
-                <button
-                  key={g.id}
-                  onClick={() => selectGroup(g)}
-                  className={clsx(
-                    'w-full text-left px-3 py-2 border-b border-[var(--color-border)] hover:bg-[var(--color-bg-hover)] transition-colors',
-                    activeGroup?.id === g.id && 'bg-[var(--color-primary)]/10',
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm text-[var(--color-text-primary)] truncate">
-                      # {g.name}
+              groups.map((g) => {
+                const active = activeGroup?.id === g.id
+                return (
+                  <button
+                    key={g.id}
+                    onClick={() => selectGroup(g)}
+                    className={clsx('chat-conv', active && 'is-active')}
+                  >
+                    <span
+                      className="w-10 h-10 rounded-[12px] grid place-items-center text-white font-bold text-base shrink-0 border border-white/10"
+                      style={{ backgroundColor: g.avatar_color || 'var(--color-primary)' }}
+                    >
+                      #
                     </span>
-                    {(g.unread_count || 0) > 0 && (
-                      <span className="text-xs bg-[var(--color-danger)] text-white rounded-full px-1.5 py-0.5 shrink-0">
-                        {g.unread_count! > 99 ? '99+' : g.unread_count}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[var(--color-text-muted)] truncate mt-0.5">
-                    {g.last_message?.content || '暂无消息'}
-                  </p>
-                </button>
-              ))
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13.5px] font-semibold text-[var(--color-text-primary)] truncate">
+                          {g.name}
+                        </span>
+                        <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">
+                          {g.last_message_at ? formatRelative(g.last_message_at) : ''}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <span className="text-xs text-[var(--color-text-muted)] truncate">
+                          {g.last_message?.content || '暂无消息'}
+                        </span>
+                        {(g.unread_count || 0) > 0 && (
+                          <span className="badge-count shrink-0">
+                            {g.unread_count! > 99 ? '99+' : g.unread_count}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                )
+              })
             )}
           </div>
         </aside>
 
         {/* 右侧：消息区 */}
-        <section className="flex-1 min-w-0 flex flex-col">
-          {!activeConv && !activeGroup ? (
+        <section className="chat-main flex-1 min-w-0 flex flex-col min-h-0">
+          {!hasActive ? (
             <div className="flex-1 flex items-center justify-center">
-              <Empty title="选择一个会话开始聊天" description="左侧选择私信或群聊" />
+              <Empty title="选择一个会话开始聊天" description="左侧选择私信或群聊，或发起新的对话" />
             </div>
           ) : (
             <>
               {/* 顶栏 */}
-              <div className="h-12 shrink-0 border-b border-[var(--color-border)] flex items-center justify-between px-4">
-                <div className="flex items-center gap-2 min-w-0">
+              <div className="h-14 shrink-0 border-b border-[var(--color-border)] flex items-center justify-between px-3 sm:px-4 gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button onClick={closeActive} className="icon-btn md:hidden !w-8 !h-8" aria-label="返回列表">
+                    <Icon name="arrow-left" className="w-4 h-4" />
+                  </button>
                   {activeConv ? (
                     <>
-                      <span className="text-sm font-medium text-[var(--color-text-primary)] truncate">
-                        {activeConv.other_user?.nickname || activeConv.other_user?.username || '未知用户'}
-                      </span>
-                      <span
-                        className={clsx(
-                          'w-2 h-2 rounded-full shrink-0',
-                          dmOtherOnline ? 'bg-[var(--color-accent-online)]' : 'bg-[var(--color-text-muted)]',
-                        )}
-                        title={dmOtherOnline ? '在线' : '离线'}
-                      />
+                      <Avatar user={activeConv.other_user} size={32} />
+                      <div className="min-w-0">
+                        <div className="text-[13.5px] font-semibold text-[var(--color-text-primary)] truncate leading-tight">
+                          {activeConv.other_user?.nickname || activeConv.other_user?.username || '未知用户'}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
+                          <span
+                            className={clsx(
+                              'dot',
+                              dmOtherOnline ? 'text-[var(--color-accent-online)]' : 'text-[var(--color-text-muted)]',
+                            )}
+                          />
+                          {dmOtherOnline ? '在线' : '离线'}
+                        </div>
+                      </div>
                     </>
                   ) : activeGroup ? (
                     <>
-                      <span className="text-sm font-medium text-[var(--color-text-primary)] truncate">
-                        # {activeGroup.name}
+                      <span
+                        className="w-8 h-8 rounded-[9px] grid place-items-center text-white font-bold text-sm shrink-0"
+                        style={{ backgroundColor: activeGroup.avatar_color || 'var(--color-primary)' }}
+                      >
+                        #
                       </span>
-                      <span className="text-xs text-[var(--color-text-muted)]">
-                        {activeGroup.member_count} 人
-                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[13.5px] font-semibold text-[var(--color-text-primary)] truncate leading-tight">
+                          {activeGroup.name}
+                        </div>
+                        <div className="text-[11px] text-[var(--color-text-muted)]">
+                          {activeGroup.member_count} 位成员
+                        </div>
+                      </div>
                     </>
                   ) : null}
                 </div>
                 {activeGroup && (
-                  <button onClick={() => setShowGroupAdmin(true)} className="btn-ghost text-xs">
+                  <button onClick={() => setShowGroupAdmin(true)} className="btn-outline !py-1.5 !px-3 !text-xs">
+                    <Icon name="users" className="w-3.5 h-3.5" />
                     群管理
                   </button>
                 )}
               </div>
 
+              {activeGroup?.announcement && (
+                <div className="shrink-0 px-4 py-2 border-b border-[var(--color-border)] bg-[var(--color-accent-soft)] text-xs text-[var(--color-text-secondary)] flex items-center gap-2">
+                  <Icon name="sparkle" className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
+                  <span className="truncate">{activeGroup.announcement}</span>
+                </div>
+              )}
+
               {/* 消息列表 */}
-              <div ref={msgBoxRef} className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div ref={msgBoxRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-[var(--color-bg-base)]/40">
                 {(sideTab === 'dm' ? dmMessages : groupMessages).length === 0 ? (
-                  <p className="text-center text-sm text-[var(--color-text-muted)] py-8">暂无消息，发个招呼吧</p>
+                  <div className="h-full flex items-center justify-center">
+                    <p className="text-center text-sm text-[var(--color-text-muted)]">暂无消息，发个招呼吧</p>
+                  </div>
                 ) : sideTab === 'dm' ? (
                   dmMessages.map((m) => (
                     <MessageBubble
@@ -376,6 +474,10 @@ export default function Chat() {
                       content={m.content}
                       time={m.created_at}
                       mine={!!user && m.sender_id === user.id}
+                      sender={user}
+                      recalled={!!m.recalled_at}
+                      canRecall={!!user && m.sender_id === user.id && !m.recalled_at && canRecall(m.created_at)}
+                      onRecall={() => handleRecall(m.id)}
                     />
                   ))
                 ) : (
@@ -385,14 +487,18 @@ export default function Chat() {
                       content={m.content}
                       time={m.created_at}
                       mine={!!user && m.sender_id === user.id}
+                      sender={m.sender}
                       senderName={m.sender?.nickname || m.sender?.username || `用户${m.sender_id}`}
+                      recalled={!!m.recalled_at}
+                      canRecall={!!user && m.sender_id === user.id && !m.recalled_at && canRecall(m.created_at)}
+                      onRecall={() => handleRecall(m.id)}
                     />
                   ))
                 )}
               </div>
 
               {/* 输入框 */}
-              <div className="shrink-0 border-t border-[var(--color-border)] p-3 flex gap-2">
+              <div className="shrink-0 border-t border-[var(--color-border)] p-3 flex gap-2 items-center">
                 <input
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
@@ -402,15 +508,18 @@ export default function Chat() {
                       handleSend()
                     }
                   }}
-                  placeholder="输入消息，回车发送..."
+                  placeholder="输入消息，回车发送…"
+                  maxLength={2000}
                   className="input-base flex-1"
                 />
                 <button
                   onClick={handleSend}
                   disabled={sending || !input.trim()}
-                  className="btn-primary text-sm disabled:opacity-50"
+                  className="btn-primary !px-4 !py-2.5 shrink-0"
+                  aria-label="发送"
                 >
-                  发送
+                  <Icon name="send" className="w-4 h-4" />
+                  <span className="hidden sm:inline">发送</span>
                 </button>
               </div>
             </>
@@ -427,42 +536,43 @@ export default function Chat() {
             onChange={(e) => setNewDmUserId(e.target.value)}
             className="input-base w-full"
             placeholder="用户 ID"
+            inputMode="numeric"
             autoFocus
           />
           <div className="flex justify-end gap-2 mt-4">
             <button onClick={() => setShowNewDm(false)} className="btn-ghost text-sm">取消</button>
-            <button onClick={handleStartDm} className="btn-primary text-sm">确定</button>
+            <button onClick={handleStartDm} className="btn-primary text-sm">开始聊天</button>
           </div>
         </Modal>
       )}
 
       {/* 创建群弹层 */}
       {showNewGroup && (
-        <Modal title="创建群" onClose={() => setShowNewGroup(false)}>
-          <div className="space-y-3">
+        <Modal title="创建群聊" onClose={() => setShowNewGroup(false)}>
+          <div className="space-y-3.5">
             <div>
-              <label className="text-xs text-[var(--color-text-muted)] block mb-1">群名称</label>
+              <label className="label">群名称</label>
               <input
                 value={newGroupName}
                 onChange={(e) => setNewGroupName(e.target.value)}
                 className="input-base w-full"
-                placeholder="群名称"
+                placeholder="给群起个名字"
                 maxLength={50}
                 autoFocus
               />
             </div>
             <div>
-              <label className="text-xs text-[var(--color-text-muted)] block mb-1">群描述（可选）</label>
+              <label className="label">群描述（可选）</label>
               <input
                 value={newGroupDesc}
                 onChange={(e) => setNewGroupDesc(e.target.value)}
                 className="input-base w-full"
-                placeholder="群描述"
+                placeholder="这个群聊些什么？"
                 maxLength={200}
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 mt-4">
+          <div className="flex justify-end gap-2 mt-5">
             <button onClick={() => setShowNewGroup(false)} className="btn-ghost text-sm">取消</button>
             <button onClick={handleCreateGroup} className="btn-primary text-sm">创建</button>
           </div>
@@ -490,31 +600,53 @@ function MessageBubble({
   content,
   time,
   mine,
+  sender,
   senderName,
+  recalled,
+  canRecall,
+  onRecall,
 }: {
   content: string
   time: string
   mine: boolean
+  sender?: User | null
   senderName?: string
+  recalled: boolean
+  canRecall: boolean
+  onRecall: () => void
 }) {
   return (
-    <div className={clsx('flex flex-col', mine ? 'items-end' : 'items-start')}>
-      {senderName && !mine && (
-        <span className="text-xs text-[var(--color-text-muted)] mb-0.5 px-1">{senderName}</span>
-      )}
-      <div
-        className={clsx(
-          'max-w-[75%] px-3 py-2 rounded-lg text-sm break-words',
-          mine
-            ? 'bg-[var(--color-primary)] text-white rounded-br-sm'
-            : 'bg-[var(--color-bg-raised)] text-[var(--color-text-primary)] rounded-bl-sm',
+    <div className={clsx('group flex gap-2.5', mine ? 'flex-row-reverse' : 'flex-row')}>
+      <Avatar user={sender} size={32} className="mt-0.5" />
+      <div className={clsx('flex flex-col max-w-[78%] sm:max-w-[70%]', mine ? 'items-end' : 'items-start')}>
+        {senderName && !mine && (
+          <span className="text-[11px] text-[var(--color-text-muted)] mb-1 px-1">{senderName}</span>
         )}
-      >
-        {content}
+        <div className="flex items-center gap-1.5 max-w-full">
+          {canRecall && (
+            <button
+              onClick={onRecall}
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] px-1 shrink-0"
+              title="撤回"
+            >
+              撤回
+            </button>
+          )}
+          <div
+            className={clsx(
+              'chat-bubble',
+              recalled
+                ? 'bg-transparent border border-dashed border-[var(--color-border-strong)] text-[var(--color-text-muted)] italic !py-1.5'
+                : mine
+                  ? 'chat-bubble--mine'
+                  : 'chat-bubble--other',
+            )}
+          >
+            {recalled ? '消息已撤回' : content}
+          </div>
+        </div>
+        <span className="text-[10.5px] text-[var(--color-text-muted)] mt-1 px-1">{formatRelative(time)}</span>
       </div>
-      <span className="text-xs text-[var(--color-text-muted)] mt-0.5 px-1">
-        {formatRelative(time)}
-      </span>
     </div>
   )
 }
@@ -530,17 +662,13 @@ function Modal({
   onClose: () => void
 }) {
   return (
-    <div
-      className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        className="card w-full max-w-md p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-medium text-[var(--color-text-primary)]">{title}</h3>
-          <button onClick={onClose} className="btn-ghost text-sm">✕</button>
+          <h3 className="text-base font-bold text-[var(--color-text-primary)]">{title}</h3>
+          <button onClick={onClose} className="icon-btn !w-8 !h-8" aria-label="关闭">
+            <Icon name="x" className="w-4 h-4" />
+          </button>
         </div>
         {children}
       </div>
@@ -564,7 +692,10 @@ function GroupAdminModal({
   const [addUserId, setAddUserId] = useState('')
 
   const loadMembers = useCallback(() => {
-    groupApi.listMembers(group.id).then((res) => setMembers(res.data?.list || [])).catch(() => setMembers([]))
+    groupApi
+      .listMembers(group.id)
+      .then((res) => setMembers(res.data?.list || []))
+      .catch(() => setMembers([]))
   }, [group.id])
 
   useEffect(() => {
@@ -615,59 +746,58 @@ function GroupAdminModal({
   }
 
   return (
-    <Modal title={`群管理 - ${group.name}`} onClose={onClose}>
+    <Modal title={`群管理 · ${group.name}`} onClose={onClose}>
       <div className="space-y-4">
-        {/* 群信息 */}
-        <div className="text-sm text-[var(--color-text-muted)]">
-          <p>成员数：{group.member_count}</p>
+        <div className="soft-panel p-3.5 text-[13px] text-[var(--color-text-secondary)] space-y-1">
+          <p>
+            成员数：<span className="font-mono text-[var(--color-text-primary)]">{group.member_count}</span>
+          </p>
           {group.announcement && <p>公告：{group.announcement}</p>}
         </div>
 
-        {/* 加成员 */}
         {isOwner && (
           <div>
-            <label className="text-xs text-[var(--color-text-muted)] block mb-1">添加成员（输入用户 ID）</label>
+            <label className="label">添加成员（输入用户 ID）</label>
             <div className="flex gap-2">
               <input
                 value={addUserId}
                 onChange={(e) => setAddUserId(e.target.value)}
                 className="input-base flex-1"
                 placeholder="用户 ID"
+                inputMode="numeric"
               />
-              <button onClick={handleAdd} className="btn-primary text-sm">添加</button>
+              <button onClick={handleAdd} className="btn-primary !py-2 !px-3.5 !text-sm">
+                添加
+              </button>
             </div>
           </div>
         )}
 
-        {/* 成员列表 */}
         <div>
-          <p className="text-xs text-[var(--color-text-muted)] mb-2">成员列表</p>
+          <p className="eyebrow-muted mb-2">// 成员列表</p>
           {members === null ? (
-            <Loading />
+            <Loading label="加载成员" />
           ) : members.length === 0 ? (
             <p className="text-xs text-[var(--color-text-muted)]">暂无成员</p>
           ) : (
-            <div className="max-h-60 overflow-y-auto space-y-1">
+            <div className="max-h-60 overflow-y-auto space-y-1 -mx-1 px-1">
               {members.map((m) => (
                 <div
                   key={m.id}
-                  className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-[var(--color-bg-hover)]"
+                  className="flex items-center justify-between gap-2 px-2 py-2 rounded-[9px] hover:bg-[var(--color-bg-hover)]"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-6 h-6 rounded-full bg-[var(--color-primary)]/20 border border-[var(--color-primary)]/40 flex items-center justify-center text-xs text-[var(--color-primary-glow)] shrink-0">
-                      {m.nickname?.[0] || m.username?.[0] || 'U'}
-                    </div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Avatar user={m} size={28} />
                     <span className="text-sm text-[var(--color-text-primary)] truncate">
                       {m.nickname || m.username}
                     </span>
-                    {m.id === group.owner_id && (
-                      <span className="text-xs text-[var(--color-warning)]">群主</span>
-                    )}
+                    {m.id === group.owner_id && <span className="tag tag-accent">群主</span>}
+                    {m.id === currentUserId && <span className="tag tag-primary">我</span>}
                   </div>
                   {isOwner && m.id !== group.owner_id && (
                     <button
                       onClick={() => handleKick(m.id)}
-                      className="text-xs text-[var(--color-danger)] hover:underline"
+                      className="btn-danger !py-1 !px-2 !text-[11px]"
                     >
                       移除
                     </button>
@@ -678,13 +808,13 @@ function GroupAdminModal({
           )}
         </div>
 
-        {/* 解散 */}
         {isOwner && (
           <div className="pt-3 border-t border-[var(--color-border)]">
             <button
               onClick={handleDisband}
-              className="text-sm text-[var(--color-danger)] hover:underline"
+              className="btn-danger !py-1.5 !px-3 !text-xs"
             >
+              <Icon name="trash" className="w-3.5 h-3.5" />
               解散该群
             </button>
           </div>

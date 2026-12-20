@@ -31,6 +31,9 @@ export const conversationApi = {
   // 标记会话已读
   markRead: (convId: number) =>
     request.put<unknown, ApiResponse<null>>(`/conversations/${convId}/read`),
+  // 撤回消息（2 分钟内，仅发送者本人）
+  recallMessage: (msgId: number) =>
+    request.delete<unknown, ApiResponse<null>>(`/conversations/messages/${msgId}`),
   // 心跳
   heartbeat: () => request.post<unknown, ApiResponse<null>>('/presence/heartbeat'),
   // 查某用户在线
@@ -50,7 +53,7 @@ export const groupApi = {
   create: (data: { name: string; avatar_color: string; description?: string }) =>
     request.post<unknown, ApiResponse<ChatGroup>>('/chat/groups', data),
   // 更新群信息
-  update: (id: number, data: { name?: string; description?: string }) =>
+  update: (id: number, data: { name?: string; announcement?: string }) =>
     request.put<unknown, ApiResponse<null>>(`/chat/groups/${id}`, data),
   // 解散群
   disband: (id: number) => request.delete<unknown, ApiResponse<null>>(`/chat/groups/${id}`),
@@ -71,4 +74,7 @@ export const groupApi = {
     request.get<unknown, ApiResponse<Paginated<GroupMessage>>>(`/chat/groups/${groupId}/messages`, {
       params: before ? { before } : undefined,
     }),
+  // 撤回群消息（普通成员 2 分钟内自己的；群主/管理员任何消息）
+  recallMessage: (groupId: number, msgId: number) =>
+    request.delete<unknown, ApiResponse<null>>(`/chat/groups/${groupId}/messages/${msgId}`),
 }

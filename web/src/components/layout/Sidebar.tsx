@@ -1,89 +1,86 @@
 import { Link, useLocation } from 'react-router-dom'
 import { useEffect } from 'react'
-import { useUiStore } from '../../stores/uiStore'
 import { useAuthStore } from '../../stores/authStore'
 import { useCategoryStore } from '../../stores/categoryStore'
+import { useNotifyStore } from '../../stores/notifyStore'
+import Icon, { type IconName } from '../common/Icon'
 import clsx from 'clsx'
 
 export default function Sidebar() {
-  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed)
   const location = useLocation()
   const isAuthed = useAuthStore((s) => s.isAuthed)
+  const user = useAuthStore((s) => s.user)
   const categories = useCategoryStore((s) => s.categories)
   const loadCategories = useCategoryStore((s) => s.load)
+  const unreadCount = useNotifyStore((s) => s.unreadCount)
+  const msgUnread = useNotifyStore((s) => s.messageUnread) + useNotifyStore((s) => s.groupUnread)
 
   useEffect(() => {
     if (isAuthed) loadCategories()
   }, [isAuthed, loadCategories])
 
-  const navItems = [
-    { to: '/', label: '首页', icon: '🏠' },
-    { to: '/chat', label: '消息', icon: '✉️' },
-    { to: '/notifications', label: '通知', icon: '🔔' },
-    { to: '/profile', label: '我的', icon: '👤' },
+  const navItems: { to: string; label: string; icon: IconName; badge?: number }[] = [
+    { to: '/', label: '首页', icon: 'home' },
+    { to: '/chat', label: '消息', icon: 'chat', badge: msgUnread },
+    { to: '/notifications', label: '通知', icon: 'bell', badge: unreadCount },
+    { to: '/profile', label: '个人中心', icon: 'user' },
   ]
+  if (user && user.role >= 2) {
+    navItems.push({ to: '/admin', label: '管理后台', icon: 'shield' })
+  }
+
+  const isActive = (to: string) => (to === '/' ? location.pathname === '/' : location.pathname.startsWith(to))
 
   return (
-    <aside
-      className={clsx(
-        'shrink-0 border-r border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all hidden md:block',
-        sidebarCollapsed ? 'w-16' : 'w-60',
-      )}
-    >
-      <nav className="p-2 space-y-1">
-        {navItems.map((item) => {
-          const active = location.pathname === item.to
-          return (
+    <aside className="hidden lg:block shrink-0 w-[244px] border-r border-[var(--color-border)] bg-[var(--color-bg-surface)]">
+      <div className="sticky top-16 h-[calc(100dvh-4rem)] overflow-y-auto flex flex-col p-3.5">
+        <div className="eyebrow-muted px-2.5 pt-2 pb-2">// 导航</div>
+        <nav className="space-y-0.5">
+          {navItems.map((item) => (
             <Link
               key={item.to}
               to={item.to}
-              className={clsx(
-                'flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors relative',
-                active
-                  ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary-glow)]'
-                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]',
-              )}
+              className={clsx('nav-item', isActive(item.to) && 'is-active')}
             >
-              {active && (
-                <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--color-primary)] shadow-[var(--shadow-glow-sm)] rounded-r" />
+              <Icon name={item.icon} className="w-[17px] h-[17px]" />
+              <span className="flex-1">{item.label}</span>
+              {!!item.badge && item.badge > 0 && (
+                <span className="badge-count">{item.badge > 99 ? '99+' : item.badge}</span>
               )}
-              <span className="text-lg">{item.icon}</span>
-              {!sidebarCollapsed && <span>{item.label}</span>}
             </Link>
-          )
-        })}
-      </nav>
-      {!sidebarCollapsed && (
-        <div className="px-4 py-3 mt-2 border-t border-[var(--color-border)]">
-          <p className="text-xs text-[var(--color-text-muted)] uppercase tracking-wider mb-2">
-            版块
-          </p>
-          <div className="space-y-1">
-            {categories.length === 0 ? (
-              <p className="text-xs text-[var(--color-text-muted)]">暂无版块</p>
-            ) : (
-              categories.map((cat) => {
-                const active = location.pathname === `/category/${cat.id}`
-                return (
-                  <Link
-                    key={cat.id}
-                    to={`/category/${cat.id}`}
-                    className={clsx(
-                      'block px-2 py-1 rounded text-sm truncate',
-                      active
-                        ? 'text-[var(--color-primary-glow)] bg-[var(--color-primary)]/10'
-                        : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]',
-                    )}
-                    title={cat.name}
-                  >
-                    {cat.name}
-                  </Link>
-                )
-              })
-            )}
+          ))}
+        </nav>
+
+        <div className="mt-6 eyebrow-muted px-2.5 pb-2">// 版块</div>
+        <div className="space-y-0.5">
+          {categories.map((cat, i) => (
+            <Link
+              key={cat.id}
+              to={`/category/${cat.id}`}
+              className={clsx('cat-item', location.pathname === `/category/${cat.id}` && 'is-active')}
+              title={cat.description || cat.name}
+            >
+              <span className="cat-index">{String(i + 1).padStart(2, '0')}</span>
+              <span className="truncate flex-1">{cat.name}</span>
+              <span className="mono text-[10px] text-[var(--color-text-muted)]">{cat.post_count}</span>
+            </Link>
+          ))}
+        </div>
+
+        <div className="mt-auto pt-5">
+          <Link to="/post/new" className="btn-primary w-full !py-2.5">
+            <Icon name="plus" className="w-4 h-4" strokeWidth={2} />
+            发布新帖
+          </Link>
+          <div className="mt-3 px-1 flex items-center justify-between eyebrow-muted">
+            <span>AYANE FORUM</span>
+            <span className="flex items-center gap-1.5 text-[var(--color-accent-online)]">
+              <span className="dot" />
+              ONLINE
+            </span>
           </div>
         </div>
-      )}
+      </div>
     </aside>
   )
 }

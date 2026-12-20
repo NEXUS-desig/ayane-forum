@@ -1,8 +1,10 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import Layout from './components/layout/Layout'
 import Loading from './components/common/Loading'
 import { RequireAuth, RequireAdmin, RedirectIfAuthed } from './hooks/useAuth'
+import { userApi } from './api/user'
+import { useAuthStore } from './stores/authStore'
 
 const Home = lazy(() => import('./pages/Home'))
 const Login = lazy(() => import('./pages/Login'))
@@ -17,6 +19,39 @@ const Admin = lazy(() => import('./pages/Admin'))
 const NotFound = lazy(() => import('./pages/NotFound'))
 
 export default function App() {
+  const isAuthed = useAuthStore((s) => s.isAuthed)
+  const user = useAuthStore((s) => s.user)
+  const setUser = useAuthStore((s) => s.setUser)
+  const clear = useAuthStore((s) => s.clear)
+  // 刷新后只有 token、没有用户对象时，先拉一次 profile，再渲染路由。
+  // 否则 RequireAdmin 会把已登录的管理员错误地重定向到首页。
+  const [hydrating, setHydrating] = useState(isAuthed && !user)
+
+  useEffect(() => {
+    if (!isAuthed || user) {
+      setHydrating(false)
+      return
+    }
+    let alive = true
+    setHydrating(true)
+    userApi
+      .getProfile()
+      .then((res) => {
+        if (alive) setUser(res.data)
+      })
+      .catch(() => {
+        if (alive) clear()
+      })
+      .finally(() => {
+        if (alive) setHydrating(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [isAuthed, user, setUser, clear])
+
+  if (hydrating) return <Loading />
+
   return (
     <BrowserRouter>
       <Suspense fallback={<Loading />}>

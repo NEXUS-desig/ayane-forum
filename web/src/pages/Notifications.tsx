@@ -7,23 +7,26 @@ import type { Notification } from '../types'
 import Loading from '../components/common/Loading'
 import Empty from '../components/common/Empty'
 import Pagination from '../components/common/Pagination'
+import Avatar from '../components/common/Avatar'
+import Icon, { type IconName } from '../components/common/Icon'
 import { formatRelative } from '../utils/format'
 
 const PAGE_SIZE = 20
 
 // 通知类型映射
-const NOTIF_TYPE_LABEL: Record<number, { label: string; color: string }> = {
-  1: { label: '回复', color: 'var(--color-accent)' },
-  2: { label: '点赞', color: 'var(--color-danger)' },
-  3: { label: '收藏', color: 'var(--color-warning)' },
-  4: { label: '新回复', color: 'var(--color-primary-glow)' },
-  5: { label: '系统', color: 'var(--color-text-secondary)' },
+const NOTIF_TYPE_META: Record<number, { label: string; icon: IconName; color: string }> = {
+  1: { label: '回复', icon: 'message', color: 'var(--color-primary)' },
+  2: { label: '点赞', icon: 'heart', color: 'var(--color-danger)' },
+  3: { label: '收藏', icon: 'star', color: 'var(--color-accent)' },
+  4: { label: '新回复', icon: 'bell', color: 'var(--color-accent-online)' },
+  5: { label: '系统', icon: 'sparkle', color: 'var(--color-text-secondary)' },
 }
 
 export default function Notifications() {
   const [list, setList] = useState<Notification[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
+  const [markingAll, setMarkingAll] = useState(false)
   const setUnread = useNotifyStore((s) => s.setUnread)
   const decrement = useNotifyStore((s) => s.decrement)
 
@@ -33,7 +36,6 @@ export default function Notifications() {
       .then((res) => {
         setList(res.data.list || [])
         setTotal(res.data.total)
-        // 同步红点数
         setUnread('unreadCount', res.data.total || 0)
       })
       .catch(() => setList([]))
@@ -46,7 +48,6 @@ export default function Notifications() {
   async function handleMarkRead(n: Notification) {
     try {
       await notificationApi.markRead(n.id)
-      // 本地移除该条
       setList((l) => (l ? l.filter((x) => x.id !== n.id) : l))
       setTotal((t) => Math.max(0, t - 1))
       decrement('unreadCount', 1)
@@ -56,6 +57,7 @@ export default function Notifications() {
   }
 
   async function handleMarkAllRead() {
+    setMarkingAll(true)
     try {
       await notificationApi.markAllRead()
       setList([])
@@ -64,6 +66,8 @@ export default function Notifications() {
       toast.success('已全部标记为已读')
     } catch {
       toast.error('操作失败')
+    } finally {
+      setMarkingAll(false)
     }
   }
 
@@ -71,62 +75,93 @@ export default function Notifications() {
   function targetLink(n: Notification): string | null {
     if (!n.target_type || !n.target_id) return null
     if (n.target_type === 'post') return `/post/${n.target_id}`
-    if (n.target_type === 'comment') return `/post/${n.target_id}` // 评论 ID 暂用 post 跳转
+    if (n.target_type === 'comment') return `/post/${n.target_id}`
     return null
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold text-[var(--color-text-primary)]">通知</h1>
+    <div className="page-enter max-w-[920px] mx-auto space-y-5">
+      <div className="flex items-end justify-between gap-4 flex-wrap">
+        <div>
+          <div className="eyebrow mb-2">// INBOX</div>
+          <h1 className="page-title flex items-center gap-3">
+            通知
+            {total > 0 && (
+              <span className="font-mono text-sm font-semibold px-2 py-0.5 rounded-md bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
+                {total}
+              </span>
+            )}
+          </h1>
+          <p className="mt-1.5 text-sm text-[var(--color-text-secondary)]">有人回复、点赞或收藏时，会出现在这里。</p>
+        </div>
         {list && list.length > 0 && (
-          <button onClick={handleMarkAllRead} className="btn-ghost text-sm">
-            全部已读
+          <button onClick={handleMarkAllRead} disabled={markingAll} className="btn-outline !py-2 !px-3.5 !text-xs">
+            <Icon name="check" className="w-3.5 h-3.5" />
+            {markingAll ? '处理中...' : '全部标为已读'}
           </button>
         )}
       </div>
 
       {list === null ? (
-        <Loading />
+        <div className="panel">
+          <Loading label="加载通知" />
+        </div>
       ) : list.length === 0 ? (
-        <Empty title="暂无未读通知" description="这里很干净" />
+        <div className="panel">
+          <Empty title="暂无未读通知" description="这里很干净，去逛逛帖子吧" />
+        </div>
       ) : (
-        <div className="space-y-2">
+        <div className="panel overflow-hidden">
           {list.map((n) => {
-            const meta = NOTIF_TYPE_LABEL[n.type] || NOTIF_TYPE_LABEL[5]
+            const meta = NOTIF_TYPE_META[n.type] || NOTIF_TYPE_META[5]
             const link = targetLink(n)
+            const actorName = n.actor?.nickname || n.actor?.username
             return (
               <div
                 key={n.id}
-                className="card p-4 flex items-start gap-3 hover:border-[var(--color-primary)]/40 transition-colors"
+                className="flex items-start gap-3.5 px-4 sm:px-5 py-4 border-b border-[var(--color-border)] last:border-b-0 hover:bg-[var(--color-bg-hover)] transition-colors"
               >
                 <span
-                  className="shrink-0 text-xs px-1.5 py-0.5 rounded mt-0.5"
-                  style={{ backgroundColor: `color-mix(in srgb, ${meta.color} 20%, transparent)`, color: meta.color }}
+                  className="relative shrink-0 w-10 h-10 rounded-[11px] grid place-items-center"
+                  style={{ backgroundColor: `color-mix(in srgb, ${meta.color} 14%, transparent)`, color: meta.color }}
                 >
-                  {meta.label}
+                  <Icon name={meta.icon} className="w-[18px] h-[18px]" />
                 </span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm text-[var(--color-text-primary)] break-words">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="tag" style={{ color: meta.color }}>{meta.label}</span>
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-primary)]" />
+                    <span className="text-[11px] text-[var(--color-text-muted)]">{formatRelative(n.created_at)}</span>
+                  </div>
+                  <p className="mt-1.5 text-sm text-[var(--color-text-primary)] break-words leading-relaxed">
                     {n.content || (
                       <>
-                        {n.actor?.nickname || n.actor?.username || '系统'} 触发了一条{meta.label}通知
+                        {actorName || '系统'} 触发了一条{meta.label}通知
                       </>
                     )}
                   </p>
-                  <p className="text-xs text-[var(--color-text-muted)] mt-1">
-                    {n.actor?.nickname || n.actor?.username ? `@${n.actor.nickname || n.actor.username} · ` : ''}
-                    {formatRelative(n.created_at)}
-                  </p>
+                  {n.actor && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <Avatar user={n.actor} size={22} />
+                      <span className="text-xs text-[var(--color-text-secondary)]">
+                        {actorName}
+                      </span>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   {link && (
-                    <Link to={link} className="btn-ghost text-xs" title="查看">
+                    <Link
+                      to={link}
+                      onClick={() => handleMarkRead(n)}
+                      className="btn-soft !py-1.5 !px-3 !text-xs"
+                    >
                       查看
+                      <Icon name="arrow-up-right" className="w-3 h-3" />
                     </Link>
                   )}
-                  <button onClick={() => handleMarkRead(n)} className="btn-ghost text-xs" title="标记已读">
-                    ✓
+                  <button onClick={() => handleMarkRead(n)} className="btn-ghost !py-1.5 !px-2.5 !text-xs" title="标为已读">
+                    已读
                   </button>
                 </div>
               </div>

@@ -4,6 +4,8 @@ import { useNotifyStore } from '../../stores/notifyStore'
 import { useGlobalPolling } from '../../hooks/useGlobalPolling'
 import Header from './Header'
 import Sidebar from './Sidebar'
+import Icon from '../common/Icon'
+import clsx from 'clsx'
 
 // 移动端底部导航（小屏显示）
 function MobileNav() {
@@ -11,52 +13,57 @@ function MobileNav() {
   const unreadCount = useNotifyStore((s) => s.unreadCount)
   const msgUnread = useNotifyStore((s) => s.messageUnread) + useNotifyStore((s) => s.groupUnread)
 
-  const items = [
-    { to: '/', label: '首页', icon: '🏠', badge: 0 },
-    { to: '/chat', label: '消息', icon: '✉️', badge: msgUnread },
-    { to: '/notifications', label: '通知', icon: '🔔', badge: unreadCount },
-    { to: '/profile', label: '我的', icon: '👤', badge: 0 },
-  ]
+  const item = (to: string, label: string, icon: 'home' | 'chat' | 'bell' | 'user', badge = 0) => {
+    const active = to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)
+    return (
+      <Link
+        key={to}
+        to={to}
+        className={clsx(
+          'relative flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-medium transition-colors',
+          active ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-muted)]',
+        )}
+      >
+        <span className="relative">
+          <Icon name={icon} className="w-[21px] h-[21px]" strokeWidth={active ? 2 : 1.7} />
+          {badge > 0 && (
+            <span className="absolute -top-1.5 -right-2.5 badge-count !min-w-[15px] !h-[15px] !leading-[15px] !text-[9px]">
+              {badge > 99 ? '99+' : badge}
+            </span>
+          )}
+        </span>
+        {label}
+      </Link>
+    )
+  }
 
   return (
-    <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[var(--color-bg-surface)] border-t border-[var(--color-border)] flex">
-      {items.map((it) => {
-        const active = location.pathname === it.to
-        return (
-          <Link
-            key={it.to}
-            to={it.to}
-            className={`flex-1 flex flex-col items-center justify-center text-xs relative ${
-              active ? 'text-[var(--color-primary-glow)]' : 'text-[var(--color-text-muted)]'
-            }`}
-          >
-            <span className="text-lg leading-none relative">
-              {it.icon}
-              {it.badge > 0 && (
-                <span className="absolute -top-1 -right-2 bg-[var(--color-danger)] text-white text-[10px] rounded-full min-w-[14px] h-[14px] flex items-center justify-center px-0.5">
-                  {it.badge > 99 ? '99+' : it.badge}
-                </span>
-              )}
-            </span>
-            <span className="mt-0.5">{it.label}</span>
-          </Link>
-        )
-      })}
+    <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[58px] pb-[env(safe-area-inset-bottom)] bg-[var(--color-bg-surface)]/97 backdrop-blur border-t border-[var(--color-border)] grid grid-cols-5 items-center">
+      {item('/', '首页', 'home')}
+      {item('/chat', '消息', 'chat', msgUnread)}
+      <Link
+        to="/post/new"
+        className="mx-auto flex items-center justify-center w-10 h-10 -mt-5 rounded-[13px] bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-[0_8px_20px_-6px_var(--color-primary)] active:scale-95 transition-transform"
+        aria-label="发帖"
+      >
+        <Icon name="plus" className="w-5 h-5" strokeWidth={2.2} />
+      </Link>
+      {item('/notifications', '通知', 'bell', unreadCount)}
+      {item('/profile', '我的', 'user')}
     </nav>
   )
 }
 
 export default function Layout() {
   const isAuthed = useAuthStore((s) => s.isAuthed)
-  // 登录后启动全局轮询（通知 / 私信 / 群聊 / 心跳）
   useGlobalPolling()
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-[var(--color-bg-base)]">
       <Header />
       <div className="flex flex-1 max-w-[var(--max-width-content)] mx-auto w-full">
         {isAuthed && <Sidebar />}
-        <main className="flex-1 min-w-0 p-4 pb-20 md:pb-4">
+        <main className="flex-1 min-w-0 px-4 sm:px-6 py-5 pb-24 lg:pb-8">
           <Outlet />
         </main>
       </div>

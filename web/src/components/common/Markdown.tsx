@@ -10,25 +10,42 @@ interface Props {
 
 export default function Markdown({ content, className }: Props) {
   return (
-    <div className={`prose prose-invert max-w-none prose-headings:text-[var(--color-text-primary)] prose-a:text-[var(--color-primary-glow)] prose-code:text-[var(--color-accent)] prose-pre:bg-[var(--color-bg-base)] prose-pre:border prose-pre:border-[var(--color-border)] ${className || ''}`}>
+    <div className={`md-body ${className || ''}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          code({ inline, className: cls, children, ...rest }: any) {
-            const match = /language-(\w+)/.exec(cls || '')
-            if (!inline && match) {
+          a({ href, children, ...rest }) {
+            const external = !!href && /^https?:\/\//.test(href)
+            return (
+              <a
+                href={href}
+                {...rest}
+                {...(external ? { target: '_blank', rel: 'noopener noreferrer nofollow' } : {})}
+              >
+                {children}
+              </a>
+            )
+          },
+          img({ src, alt, ...rest }) {
+            return <img src={typeof src === 'string' ? src : undefined} alt={alt || ''} loading="lazy" {...rest} />
+          },
+          code({ className, children, ...rest }) {
+            const match = /language-(\w+)/.exec(className || '')
+            const code = String(children).replace(/\n$/, '')
+            if (match) {
               return (
                 <SyntaxHighlighter
                   style={vscDarkPlus}
                   language={match[1]}
                   PreTag="div"
+                  customStyle={{ margin: 0, background: 'transparent', padding: 0 }}
                 >
-                  {String(children).replace(/\n$/, '')}
+                  {code}
                 </SyntaxHighlighter>
               )
             }
             return (
-              <code className={cls} {...rest}>
+              <code className={className} {...rest}>
                 {children}
               </code>
             )

@@ -2,7 +2,13 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useState, useRef, useEffect } from 'react'
 import { useAuthStore } from '../../stores/authStore'
 import { useNotifyStore } from '../../stores/notifyStore'
+import { useUiStore } from '../../stores/uiStore'
 import { authApi } from '../../api/auth'
+import Icon from '../common/Icon'
+import Avatar from '../common/Avatar'
+import Brand from '../common/Brand'
+
+const ROLE_LABEL: Record<number, string> = { 0: '成员', 1: '版主', 2: '管理员' }
 
 export default function Header() {
   const navigate = useNavigate()
@@ -12,19 +18,27 @@ export default function Header() {
   const unreadCount = useNotifyStore((s) => s.unreadCount)
   const messageUnread = useNotifyStore((s) => s.messageUnread)
   const groupUnread = useNotifyStore((s) => s.groupUnread)
+  const theme = useUiStore((s) => s.theme)
+  const toggleTheme = useUiStore((s) => s.toggleTheme)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const totalMsgUnread = messageUnread + groupUnread
 
-  // 点击外部关闭下拉
   useEffect(() => {
     function onClick(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false)
       }
     }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
     document.addEventListener('mousedown', onClick)
-    return () => document.removeEventListener('mousedown', onClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onClick)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [])
 
   async function handleLogout() {
@@ -34,104 +48,128 @@ export default function Header() {
       /* 拦截器已处理 */
     }
     clear()
+    setMenuOpen(false)
     navigate('/login')
   }
 
   return (
-    <header className="sticky top-0 z-40 h-16 flex flex-col bg-[var(--color-bg-surface)] border-b border-[var(--color-border)]">
-      <div className="h-px bg-gradient-to-r from-transparent via-[var(--color-primary)] to-transparent" />
-      <div className="flex-1 flex items-center justify-between px-4 max-w-[var(--max-width-content)] mx-auto w-full">
-        {/* Logo */}
-        <Link
-          to="/"
-          className="font-display text-xl bg-gradient-to-r from-[var(--color-primary)] to-[var(--color-accent)] bg-clip-text text-transparent"
-        >
-          GAME FORUM
-        </Link>
+    <header className="sticky top-0 z-40 h-16 bg-[var(--color-bg-surface)]/95 border-b border-[var(--color-border)] backdrop-blur-sm">
+      <div className="h-full flex items-center justify-between gap-3 px-4 sm:px-6 max-w-[var(--max-width-content)] mx-auto w-full">
+        <div className="flex items-center gap-3 min-w-0">
+          <Brand />
+        </div>
 
-        {/* 右侧操作 */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <button
+            onClick={toggleTheme}
+            className="icon-btn"
+            title={theme === 'dark' ? '切换到浅色' : '切换到深色'}
+            aria-label="切换主题"
+          >
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} className="w-[18px] h-[18px]" />
+          </button>
+
           {isAuthed ? (
             <>
-              {/* 通知 */}
-              <Link to="/notifications" className="relative btn-ghost p-2" title="通知">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
-                  />
-                </svg>
+              <Link to="/post/new" className="btn-primary hidden sm:inline-flex !py-2 !px-3.5 !text-[13px] ml-1">
+                <Icon name="plus" className="w-4 h-4" strokeWidth={2} />
+                发帖
+              </Link>
+              <Link to="/notifications" className="relative icon-btn ml-0.5" title="通知" aria-label="通知">
+                <Icon name="bell" className="w-[19px] h-[19px]" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 bg-[var(--color-danger)] text-white text-xs rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1">
+                  <span className="absolute -top-0.5 -right-0.5 badge-count">
                     {unreadCount > 99 ? '99+' : unreadCount}
                   </span>
                 )}
               </Link>
-              {/* 消息 */}
-              <Link to="/chat" className="relative btn-ghost p-2" title="消息">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.4-4 8-9 8a9.9 9.9 0 01-4-.8L3 21l1.8-4.2A9.9 9.9 0 013 12c0-4.4 4-8 9-8s9 3.6 9 8z"
-                  />
-                </svg>
+              <Link to="/chat" className="relative icon-btn hidden sm:inline-flex" title="消息" aria-label="消息">
+                <Icon name="chat" className="w-[19px] h-[19px]" />
                 {totalMsgUnread > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 bg-[var(--color-danger)] text-white text-xs rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1">
+                  <span className="absolute -top-0.5 -right-0.5 badge-count">
                     {totalMsgUnread > 99 ? '99+' : totalMsgUnread}
                   </span>
                 )}
               </Link>
-              {/* 用户下拉 */}
-              <div className="relative" ref={menuRef}>
+
+              <div className="relative ml-1" ref={menuRef}>
                 <button
                   onClick={() => setMenuOpen((v) => !v)}
-                  className="flex items-center gap-2 btn-ghost p-1"
+                  className="flex items-center gap-2 rounded-[11px] p-1 pr-1.5 hover:bg-[var(--color-bg-hover)] transition-colors"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
                 >
-                  <div className="w-8 h-8 rounded-full bg-[var(--color-primary)]/20 border border-[var(--color-primary)]/40 flex items-center justify-center text-sm font-medium text-[var(--color-primary-glow)]">
-                    {user?.nickname?.[0] || user?.username?.[0] || 'U'}
-                  </div>
-                  <span className="text-sm hidden sm:block">
-                    {user?.nickname || user?.username}
+                  <Avatar user={user} size={32} />
+                  <span className="hidden md:block text-[13px] font-semibold max-w-[96px] truncate">
+                    {user?.nickname || user?.username || '我'}
                   </span>
+                  <Icon name="chevron-down" className="hidden md:block w-3.5 h-3.5 text-[var(--color-text-muted)]" />
                 </button>
+
                 {menuOpen && (
-                  <div className="absolute right-0 mt-2 w-44 card py-1 shadow-[var(--shadow-glow-sm)]">
-                    <Link
-                      to="/profile"
-                      onClick={() => setMenuOpen(false)}
-                      className="block px-4 py-2 text-sm hover:bg-[var(--color-bg-hover)]"
-                    >
-                      个人中心
-                    </Link>
-                    {user?.role === 2 && (
+                  <div
+                    className="absolute right-0 mt-2 w-60 rounded-[14px] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] shadow-[0_24px_60px_-16px_rgba(0,0,0,.55)] overflow-hidden page-enter"
+                    role="menu"
+                  >
+                    <div className="px-4 py-3.5 border-b border-[var(--color-border)] flex items-center gap-3">
+                      <Avatar user={user} size={40} />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{user?.nickname || user?.username}</div>
+                        <div className="mt-0.5 flex items-center gap-1.5">
+                          <span className="eyebrow-muted">@{user?.username || 'user'}</span>
+                          <span className="tag tag-primary">{ROLE_LABEL[user?.role ?? 0]}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="p-1.5">
                       <Link
-                        to="/admin"
+                        to="/profile"
                         onClick={() => setMenuOpen(false)}
-                        className="block px-4 py-2 text-sm hover:bg-[var(--color-bg-hover)]"
+                        className="nav-item !py-2"
+                        role="menuitem"
                       >
-                        管理面板
+                        <Icon name="user" className="w-4 h-4" />
+                        个人中心
                       </Link>
-                    )}
-                    <button
-                      onClick={handleLogout}
-                      className="block w-full text-left px-4 py-2 text-sm text-[var(--color-danger)] hover:bg-[var(--color-bg-hover)]"
-                    >
-                      登出
-                    </button>
+                      <Link
+                        to="/chat"
+                        onClick={() => setMenuOpen(false)}
+                        className="nav-item !py-2 sm:hidden"
+                        role="menuitem"
+                      >
+                        <Icon name="chat" className="w-4 h-4" />
+                        消息
+                      </Link>
+                      {user && user.role >= 2 && (
+                        <Link
+                          to="/admin"
+                          onClick={() => setMenuOpen(false)}
+                          className="nav-item !py-2"
+                          role="menuitem"
+                        >
+                          <Icon name="shield" className="w-4 h-4" />
+                          管理后台
+                        </Link>
+                      )}
+                      <button
+                        onClick={handleLogout}
+                        className="nav-item !py-2 w-full text-left text-[var(--color-danger)] hover:!text-[var(--color-danger)]"
+                        role="menuitem"
+                      >
+                        <Icon name="logout" className="w-4 h-4" />
+                        退出登录
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
             </>
           ) : (
             <>
-              <Link to="/login" className="btn-ghost text-sm">
+              <Link to="/login" className="btn-ghost text-sm ml-1">
                 登录
               </Link>
-              <Link to="/register" className="btn-primary text-sm">
+              <Link to="/register" className="btn-primary !py-2 !px-3.5 !text-[13px]">
                 注册
               </Link>
             </>

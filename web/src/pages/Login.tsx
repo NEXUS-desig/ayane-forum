@@ -1,22 +1,30 @@
-import { useState, FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { type FormEvent, useState } from 'react'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import Input from '../components/common/Input'
 import Button from '../components/common/Button'
+import Captcha from '../components/common/Captcha'
+import AuthShell from '../components/layout/AuthShell'
+import Icon from '../components/common/Icon'
 import { authApi } from '../api/auth'
 import { useAuthStore } from '../stores/authStore'
 
 export default function Login() {
   const navigate = useNavigate()
+  const location = useLocation()
   const login = useAuthStore((s) => s.login)
   const [form, setForm] = useState({ username: '', password: '' })
+  const [captchaId, setCaptchaId] = useState('')
+  const [captchaCode, setCaptchaCode] = useState('')
+  const [captchaKey, setCaptchaKey] = useState(0) // 用于强制刷新 Captcha 组件
   const [loading, setLoading] = useState(false)
-  const [errors, setErrors] = useState<{ username?: string; password?: string }>({})
+  const [errors, setErrors] = useState<{ username?: string; password?: string; captcha?: string }>({})
 
   function validate() {
     const e: typeof errors = {}
     if (!form.username.trim()) e.username = '请输入用户名'
     if (!form.password) e.password = '请输入密码'
+    if (!captchaCode.trim()) e.captcha = '请输入图形验证码'
     setErrors(e)
     return Object.keys(e).length === 0
   }
@@ -26,55 +34,68 @@ export default function Login() {
     if (!validate()) return
     setLoading(true)
     try {
-      const res = await authApi.login(form)
+      const res = await authApi.login({
+        username: form.username,
+        password: form.password,
+        captcha_id: captchaId,
+        captcha_code: captchaCode.trim(),
+      })
       login(res.data.token, res.data.user)
       toast.success('登录成功')
-      navigate('/')
+      const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
+      navigate(from && from !== '/login' ? from : '/', { replace: true })
     } catch {
-      // 拦截器已弹错误
+      // 拦截器已弹错误，验证码已被一次性消费，刷新图形验证码
+      setCaptchaCode('')
+      setCaptchaKey((k) => k + 1)
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="w-full max-w-sm card p-8 shadow-[var(--shadow-glow-sm)]">
-        <h1 className="font-display text-2xl text-center bg-gradient-to-r from-[var(--color-primary)] to-[var(--color-accent)] bg-clip-text text-transparent mb-2">
-          欢迎回来
-        </h1>
-        <p className="text-center text-sm text-[var(--color-text-muted)] mb-6">
-          登录 GAME FORUM
-        </p>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <Input
-            label="用户名"
-            placeholder="请输入用户名"
-            value={form.username}
-            onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
-            error={errors.username}
-          />
-          <Input
-            label="密码"
-            type="password"
-            placeholder="请输入密码"
-            value={form.password}
-            onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-            error={errors.password}
-          />
-          <Button type="submit" loading={loading} className="w-full">
-            登录
-          </Button>
-        </form>
-
-        <p className="text-center text-sm text-[var(--color-text-muted)] mt-6">
-          还没有账号？
-          <Link to="/register" className="text-[var(--color-primary-glow)] hover:underline">
-            立即注册
-          </Link>
-        </p>
+    <AuthShell>
+      <div className="auth-head">
+        <div className="eyebrow mb-2.5">// SIGN IN</div>
+        <h2>欢迎回来</h2>
+        <p>登录后继续参与讨论，查看通知与私信。</p>
       </div>
-    </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Input
+          label="用户名"
+          placeholder="请输入用户名"
+          autoComplete="username"
+          value={form.username}
+          onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
+          error={errors.username}
+        />
+        <Input
+          label="密码"
+          type="password"
+          placeholder="请输入密码"
+          autoComplete="current-password"
+          value={form.password}
+          onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+          error={errors.password}
+        />
+        <Captcha
+          key={captchaKey}
+          captchaCode={captchaCode}
+          onCodeChange={setCaptchaCode}
+          onCaptchaChange={({ captchaId }) => setCaptchaId(captchaId)}
+          error={errors.captcha}
+        />
+        <Button type="submit" loading={loading} className="w-full !py-3 mt-1">
+          登录
+          <Icon name="arrow-right" className="w-4 h-4" />
+        </Button>
+      </form>
+
+      <p className="auth-foot">
+        还没有账号？
+        <Link to="/register">创建一个</Link>
+      </p>
+    </AuthShell>
   )
 }

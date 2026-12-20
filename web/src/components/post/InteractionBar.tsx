@@ -2,7 +2,9 @@ import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { interactionApi } from '../../api/interaction'
 import { formatCount } from '../../utils/format'
+import Icon from '../common/Icon'
 import type { Post } from '../../types'
+import clsx from 'clsx'
 
 interface Props {
   post: Post
@@ -21,7 +23,6 @@ export default function InteractionBar({ post, onChange }: Props) {
     if (busy) return
     const was = !!post.liked
     setBusy(true)
-    // 乐观更新
     onChange?.({
       liked: !was,
       like_count: Math.max(0, post.like_count + (was ? -1 : 1)),
@@ -30,7 +31,6 @@ export default function InteractionBar({ post, onChange }: Props) {
       if (was) await interactionApi.unlikePost(post.id)
       else await interactionApi.likePost(post.id)
     } catch {
-      // 回滚
       onChange?.({
         liked: was,
         like_count: post.like_count,
@@ -82,43 +82,53 @@ export default function InteractionBar({ post, onChange }: Props) {
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 flex-wrap">
       <button
         onClick={toggleLike}
         disabled={busy}
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm border transition-all disabled:opacity-50 ${
+        className={clsx(
+          'flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
           post.liked
-            ? 'border-[var(--color-danger)]/50 bg-[var(--color-danger)]/10 text-[var(--color-danger)]'
-            : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border)]'
-        }`}
+            ? 'border-[var(--color-danger)]/45 bg-[var(--color-danger-soft)] text-[var(--color-danger)]'
+            : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-hover)]',
+        )}
+        aria-pressed={!!post.liked}
       >
-        <span>{post.liked ? '❤️' : '🤍'}</span>
+        <Icon
+          name="heart"
+          className="w-4 h-4"
+          strokeWidth={1.8}
+        />
         <span>{formatCount(post.like_count)}</span>
       </button>
 
       <button
         onClick={toggleFav}
         disabled={busy}
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm border transition-all disabled:opacity-50 ${
+        className={clsx(
+          'flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
           post.favorited
-            ? 'border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10 text-[var(--color-warning)]'
-            : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-        }`}
+            ? 'border-[var(--color-accent)]/45 bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+            : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-hover)]',
+        )}
+        aria-pressed={!!post.favorited}
       >
-        <span>{post.favorited ? '⭐' : '☆'}</span>
+        <Icon name="star" className="w-4 h-4" strokeWidth={1.8} />
         <span>{formatCount(post.favorite_count)}</span>
       </button>
 
       <button
         onClick={toggleSub}
         disabled={busy}
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm border transition-all disabled:opacity-50 ${
+        className={clsx(
+          'flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
           post.subscribed
-            ? 'border-[var(--color-primary)]/50 bg-[var(--color-primary)]/10 text-[var(--color-primary-glow)]'
-            : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-        }`}
+            ? 'border-[var(--color-primary)]/45 bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+            : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-hover)]',
+        )}
+        aria-pressed={!!post.subscribed}
       >
-        <span>{post.subscribed ? '🔔' : '🔕'}</span>
+        <Icon name="bell" className="w-4 h-4" />
         <span>{post.subscribed ? '已订阅' : '订阅'}</span>
       </button>
     </div>

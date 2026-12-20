@@ -10,9 +10,14 @@ export interface User {
   id: number
   username: string
   nickname: string
+  email?: string
+  signature?: string
   avatar: string
+  avatar_color?: string
+  post_count?: number
   role: number // 0 普通 / 1 版主 / 2 管理员
   created_at: string
+  updated_at?: string
 }
 
 // 登录响应
@@ -114,6 +119,7 @@ export interface Message {
   sender_id: number
   content: string
   read_at?: string | null
+  recalled_at?: string | null
   is_read?: boolean
   created_at: string
 }
@@ -139,6 +145,7 @@ export interface GroupMessage {
   group_id: number
   sender_id: number
   content: string
+  recalled_at?: string | null
   created_at: string
   sender?: User
 }

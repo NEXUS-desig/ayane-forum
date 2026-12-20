@@ -1,54 +1,51 @@
 import { Link } from 'react-router-dom'
 import type { Post } from '../../types'
 import { formatRelative, formatCount } from '../../utils/format'
+import Avatar from '../common/Avatar'
+import Icon from '../common/Icon'
 
 interface Props {
   post: Post
   showCategory?: boolean
+  index?: number
 }
 
-export default function PostCard({ post, showCategory = false }: Props) {
+export default function PostCard({ post, showCategory = false, index }: Props) {
+  const author = post.author
   return (
-    <Link
-      to={`/post/${post.id}`}
-      className="card card-hover block p-4"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 mb-1">
-            {post.status === 2 && (
-              <span className="text-xs px-1.5 py-0.5 rounded bg-[var(--color-warning)]/20 text-[var(--color-warning)]">
-                精华
-              </span>
-            )}
-            {post.status === 1 && (
-              <span className="text-xs px-1.5 py-0.5 rounded bg-[var(--color-danger)]/20 text-[var(--color-danger)]">
-                锁定
-              </span>
-            )}
-            {showCategory && post.category && (
-              <span className="text-xs px-1.5 py-0.5 rounded bg-[var(--color-primary)]/20 text-[var(--color-primary-glow)]">
-                {post.category.name}
-              </span>
-            )}
-            <h3 className="text-[var(--color-text-primary)] font-medium truncate">{post.title}</h3>
-          </div>
-          <p className="text-sm text-[var(--color-text-muted)] line-clamp-2">
-            {post.content}
-          </p>
+    <Link to={`/post/${post.id}`} className="post-row group">
+      {typeof index === 'number' && (
+        <span className="post-index">{String(index + 1).padStart(2, '0')}</span>
+      )}
+      <Avatar user={author} size={36} className="mt-0.5" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 min-w-0">
+          {post.status === 2 && <span className="tag tag-accent shrink-0">精华</span>}
+          {post.status === 1 && <span className="tag shrink-0">已锁定</span>}
+          <h3 className="post-row__title">{post.title}</h3>
+        </div>
+        <div className="post-row__meta">
+          <span className="text-[var(--color-text-secondary)] font-medium">
+            {author?.nickname || author?.username || `用户 #${post.user_id}`}
+          </span>
+          <span className="opacity-50">·</span>
+          <span>{formatRelative(post.last_reply_at || post.created_at)}</span>
+          {showCategory && post.category && (
+            <>
+              <span className="opacity-50">·</span>
+              <span className="tag tag-primary">{post.category.name}</span>
+            </>
+          )}
         </div>
       </div>
-      <div className="flex items-center gap-4 mt-3 text-xs text-[var(--color-text-muted)]">
-        <span>{post.author?.nickname || post.author?.username || '匿名'}</span>
-        <span>{formatRelative(post.created_at)}</span>
-        <span className="flex items-center gap-1">
-          👁 {formatCount(post.view_count)}
+      <div className="post-row__stats">
+        <span className="post-stat" title="回复">
+          <Icon name="message" className="w-3.5 h-3.5" />
+          <strong>{formatCount(post.reply_count)}</strong>
         </span>
-        <span className="flex items-center gap-1">
-          💬 {formatCount(post.reply_count)}
-        </span>
-        <span className="flex items-center gap-1">
-          ❤ {formatCount(post.like_count)}
+        <span className="post-stat" title="浏览">
+          <Icon name="eye" className="w-3.5 h-3.5" />
+          {formatCount(post.view_count)}
         </span>
       </div>
     </Link>

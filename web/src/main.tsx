@@ -11,9 +11,9 @@ createRoot(document.getElementById('root')!).render(
       position="top-center"
       toastOptions={{
         style: {
-          background: '#1c2333',
-          color: '#f1f5f9',
-          border: '1px solid #2a3344',
+          background: 'var(--color-bg-raised)',
+          color: 'var(--color-text-primary)',
+          border: '1px solid var(--color-border)',
         },
       }}
     />

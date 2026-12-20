@@ -1,3 +1,6 @@
+import clsx from 'clsx'
+import Icon from './Icon'
+
 interface Props {
   page: number
   total: number
@@ -15,35 +18,48 @@ export default function Pagination({ page, total, size, onChange }: Props) {
   for (let i = start; i <= end; i++) pages.push(i)
 
   return (
-    <div className="flex items-center justify-center gap-1 py-4">
+    <div className="flex items-center justify-center gap-1.5 py-5">
       <button
         disabled={page <= 1}
         onClick={() => onChange(page - 1)}
-        className="btn-ghost px-3 py-1 text-sm disabled:opacity-30"
+        className="btn-ghost px-2.5 py-1.5 text-xs disabled:opacity-30"
+        aria-label="上一页"
       >
-        上一页
+        <Icon name="arrow-left" className="w-4 h-4" />
       </button>
-      {start > 1 && <span className="px-2 text-[var(--color-text-muted)]">...</span>}
-      {pages.map((p) => (
+      {start > 1 && (
+        <>
+          <button onClick={() => onChange(1)} className="pager-btn">
+            1
+          </button>
+          {start > 2 && <span className="px-1.5 text-[var(--color-text-muted)] mono text-xs">…</span>}
+        </>
+      )}
+      {pages.map((n) => (
         <button
-          key={p}
-          onClick={() => onChange(p)}
-          className={`px-3 py-1 rounded text-sm ${
-            p === page
-              ? 'bg-[var(--color-primary)] text-white'
-              : 'btn-ghost'
-          }`}
+          key={n}
+          onClick={() => onChange(n)}
+          className={clsx('pager-btn', n === page && 'is-active')}
+          aria-current={n === page ? 'page' : undefined}
         >
-          {p}
+          {n}
         </button>
       ))}
-      {end < totalPages && <span className="px-2 text-[var(--color-text-muted)]">...</span>}
+      {end < totalPages && (
+        <>
+          {end < totalPages - 1 && <span className="px-1.5 text-[var(--color-text-muted)] mono text-xs">…</span>}
+          <button onClick={() => onChange(totalPages)} className="pager-btn">
+            {totalPages}
+          </button>
+        </>
+      )}
       <button
         disabled={page >= totalPages}
         onClick={() => onChange(page + 1)}
-        className="btn-ghost px-3 py-1 text-sm disabled:opacity-30"
+        className="btn-ghost px-2.5 py-1.5 text-xs disabled:opacity-30"
+        aria-label="下一页"
       >
-        下一页
+        <Icon name="arrow-right" className="w-4 h-4" />
       </button>
     </div>
   )

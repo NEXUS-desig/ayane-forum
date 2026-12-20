@@ -1,10 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>web</title>
+    <meta name="theme-color" content="#0c1526" />
+    <meta
+      name="description"
+      content="绫音交流论坛 — 面向玩家的交流社区，讨论版本、分享攻略、约上队友。"
+    />
+    <title>绫音交流论坛</title>
+    <script>
+      // 提前同步主题，避免首屏闪烁
+      ;(function () {
+        try {
+          var t = localStorage.getItem('forum-theme')
+          if (t === 'light') document.documentElement.classList.add('light')
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
