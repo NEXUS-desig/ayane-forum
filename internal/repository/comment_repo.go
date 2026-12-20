@@ -17,6 +17,8 @@ type CommentRepository interface {
 	Delete(ctx context.Context, id uint64) error
 	ListByPost(ctx context.Context, postID uint64, page, size int) ([]*model.Comment, int64, error)
 	ListReplies(ctx context.Context, parentID uint64, page, size int) ([]*model.Comment, int64, error)
+	// CountRepliesByParents 批量统计主楼层评论下的子回复数
+	CountRepliesByParents(ctx context.Context, parentIDs []uint64) (map[uint64]int, error)
 	// NextFloor 在事务内对帖子行加 FOR UPDATE 锁，基于 reply_count 返回下一楼层
 	NextFloor(ctx context.Context, tx *gorm.DB, postID uint64) (int, error)
 	IncrementCount(ctx context.Context, tx *gorm.DB, id uint64, field string, delta int) error
@@ -80,6 +82,29 @@ func (r *commentRepository) ListReplies(ctx context.Context, parentID uint64, pa
 		return nil, 0, err
 	}
 	return list, total, nil
+}
+
+func (r *commentRepository) CountRepliesByParents(ctx context.Context, parentIDs []uint64) (map[uint64]int, error) {
+	out := make(map[uint64]int, len(parentIDs))
+	if len(parentIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		ParentID uint64
+		Cnt      int
+	}
+	var rows []row
+	if err := r.db.WithContext(ctx).Model(&model.Comment{}).
+		Select("parent_id, COUNT(*) AS cnt").
+		Where("parent_id IN ?", parentIDs).
+		Group("parent_id").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, rw := range rows {
+		out[rw.ParentID] = rw.Cnt
+	}
+	return out, nil
 }
 
 // NextFloor 在事务内对帖子行加 FOR UPDATE 锁，基于 reply_count 返回下一楼层

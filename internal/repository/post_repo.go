@@ -18,6 +18,8 @@ type PostRepository interface {
 	Delete(ctx context.Context, tx *gorm.DB, id uint64) error
 	ListByCategory(ctx context.Context, catID uint64, page, size int) ([]*model.Post, int64, error)
 	ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error)
+	// ListLatest 全站最新帖子（按最后回复时间倒序）
+	ListLatest(ctx context.Context, page, size int) ([]*model.Post, int64, error)
 	UpdateReplyMeta(ctx context.Context, tx *gorm.DB, postID, userID uint64, t time.Time) error
 	IncrementCount(ctx context.Context, tx *gorm.DB, id uint64, field string, delta int) error
 	UpdateStatus(ctx context.Context, id uint64, status int8) error
@@ -86,6 +88,20 @@ func (r *postRepository) ListByUser(ctx context.Context, userID uint64, page, si
 		return nil, 0, err
 	}
 	if err := q.Order("created_at DESC").
+		Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
+		return nil, 0, err
+	}
+	return list, total, nil
+}
+
+func (r *postRepository) ListLatest(ctx context.Context, page, size int) ([]*model.Post, int64, error) {
+	var list []*model.Post
+	var total int64
+	q := r.db.WithContext(ctx).Model(&model.Post{})
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	if err := q.Order("last_reply_at DESC, id DESC").
 		Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
 		return nil, 0, err
 	}

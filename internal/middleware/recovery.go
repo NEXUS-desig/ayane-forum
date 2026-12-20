@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"runtime/debug"
 
-	"github.com/gin-gonic/gin"
 	"forum/pkg/errors"
+	"github.com/gin-gonic/gin"
 )
 
 // Recovery 捕获 panic，返回 500 并记日志。

@@ -14,7 +14,7 @@ import (
 )
 
 type ChatGroupService interface {
-	CreateGroup(ctx context.Context, ownerID uint64, name, avatarColor string) (*model.ChatGroup, error)
+	CreateGroup(ctx context.Context, ownerID uint64, name, avatarColor string, description ...*string) (*model.ChatGroup, error)
 	UpdateGroup(ctx context.Context, operatorID, groupID uint64, name, announcement string) error
 	DisbandGroup(ctx context.Context, operatorID, groupID uint64) error
 	AddMember(ctx context.Context, operatorID, groupID, userID uint64) error
@@ -22,6 +22,8 @@ type ChatGroupService interface {
 	ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.User, int64, error)
 	SendMessage(ctx context.Context, senderID, groupID uint64, content string) (*model.ChatGroupMessage, error)
 	ListMessages(ctx context.Context, userID, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error)
+	// RecallMessage 撤回群消息。普通成员仅能撤回自己 2 分钟内的消息；群主/管理员可撤回任何消息。
+	RecallMessage(ctx context.Context, userID, groupID, messageID uint64) error
 	ListMyGroups(ctx context.Context, userID uint64, page, size int) ([]*model.ChatGroup, int64, error)
 	GetUnreadCounts(ctx context.Context, userID uint64) (map[uint64]int64, error)
 	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
@@ -58,7 +60,7 @@ func (s *chatGroupService) SetAudit(audit AuditService) {
 }
 
 // CreateGroup 创建群，群主自动以 role=2 入群，member_count=1
-func (s *chatGroupService) CreateGroup(ctx context.Context, ownerID uint64, name, avatarColor string) (*model.ChatGroup, error) {
+func (s *chatGroupService) CreateGroup(ctx context.Context, ownerID uint64, name, avatarColor string, description ...*string) (*model.ChatGroup, error) {
 	if name == "" {
 		return nil, apperr.ErrBadRequest
 	}
@@ -72,6 +74,9 @@ func (s *chatGroupService) CreateGroup(ctx context.Context, ownerID uint64, name
 		AvatarColor:   avatarColor,
 		MemberCount:   1,
 		LastMessageAt: now,
+	}
+	if len(description) > 0 && description[0] != nil && *description[0] != "" {
+		g.Announcement = description[0]
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := s.groupRepo.CreateGroup(ctx, tx, g); err != nil {
@@ -344,6 +349,12 @@ func (s *chatGroupService) ListMessages(ctx context.Context, userID, groupID uin
 			s.logger.Warn("reset group unread failed", "error", err)
 		}
 	}
+	// 清空已撤回消息的内容（前端据 recalled_at 判断显示"已撤回"）
+	for _, m := range list {
+		if m.RecalledAt != nil {
+			m.Content = ""
+		}
+	}
 	// 富化 sender 信息
 	if len(list) > 0 && s.userRepo != nil {
 		senderIDs := make([]uint64, 0, len(list))
@@ -366,6 +377,55 @@ func (s *chatGroupService) ListMessages(ctx context.Context, userID, groupID uin
 		}
 	}
 	return list, total, nil
+}
+
+// groupRecallTimeLimit 群消息撤回时间窗口（普通成员，2 分钟）
+const groupRecallTimeLimit = 2 * time.Minute
+
+// RecallMessage 撤回群消息。
+// 普通成员：仅能撤回自己发送且在 2 分钟内的消息。
+// 群主/管理员：可撤回群内任何消息，无时间限制。
+func (s *chatGroupService) RecallMessage(ctx context.Context, userID, groupID, messageID uint64) error {
+	// 校验操作者是群成员
+	member, err := s.groupRepo.GetMember(ctx, groupID, userID)
+	if err != nil {
+		s.logger.Error("get member failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if member == nil {
+		return apperr.ErrForbidden
+	}
+	isAdmin := member.Role >= model.GroupRoleAdmin
+
+	// 查询消息
+	msg, err := s.groupRepo.GetMessageByID(ctx, messageID)
+	if err != nil {
+		s.logger.Error("get message failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if msg == nil || msg.GroupID != groupID {
+		return apperr.ErrNotFound
+	}
+	if msg.RecalledAt != nil {
+		return apperr.New(40009, 400, "该消息已撤回")
+	}
+
+	// 权限分支：非管理员只能撤回自己的 2 分钟内消息
+	if !isAdmin {
+		if msg.SenderID != userID {
+			return apperr.ErrForbidden
+		}
+		if time.Since(msg.CreatedAt) > groupRecallTimeLimit {
+			return apperr.New(40010, 400, "超过 2 分钟，无法撤回")
+		}
+	}
+
+	now := time.Now()
+	if err := s.groupRepo.RecallMessage(ctx, nil, messageID, now); err != nil {
+		s.logger.Error("recall group message failed", "error", err)
+		return apperr.ErrInternal
+	}
+	return nil
 }
 
 func (s *chatGroupService) ListMyGroups(ctx context.Context, userID uint64, page, size int) ([]*model.ChatGroup, int64, error) {

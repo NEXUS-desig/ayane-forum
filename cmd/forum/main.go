@@ -16,7 +16,9 @@ import (
 	"forum/internal/router"
 	"forum/internal/service"
 	"forum/pkg/auth"
+	"forum/pkg/captcha"
 	"forum/pkg/db"
+	"forum/pkg/email"
 	"forum/pkg/logger"
 )
 
@@ -62,9 +64,15 @@ func main() {
 		&model.ChatGroup{},
 		&model.ChatGroupMember{},
 		&model.ChatGroupMessage{},
-		&model.AuditLog{}, // Plan 9：审计日志
+		&model.AuditLog{},    // Plan 9：审计日志
+		&model.UserAvatar{},  // 历史头像
 	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
+		os.Exit(1)
+	}
+	// 旧版本 users.email 是唯一索引，空邮箱的管理员会让普通注册撞唯一键；迁移为普通索引。
+	if err := db.EnsureUserEmailIndex(gormDB); err != nil {
+		lg.Error("ensure user email index failed", "error", err)
 		os.Exit(1)
 	}
 
@@ -90,12 +98,44 @@ func main() {
 	auditRepo := repository.NewAuditRepository(gormDB)
 	auditSvc := service.NewAuditService(auditRepo, lg)
 
+	// 构造邮件发送器（QQ 邮箱 SMTP）
+	var mailer *email.Sender
+	if cfg.SMTP.Host != "" {
+		mailer = email.NewSender(email.Config{
+			Host:     cfg.SMTP.Host,
+			Port:     cfg.SMTP.Port,
+			Username: cfg.SMTP.Username,
+			Password: cfg.SMTP.Password,
+			From:     cfg.SMTP.From,
+		})
+	}
+
+	// 构造图形验证码管理器（Redis 存储答案，注册/登录/发送验证码时校验）
+	captchaMgr := captcha.NewManager(rdb)
+
+	// 数据库定时备份（默认每 6 小时，管理员后台可手动触发）
+	backupSvc, backupErr := service.NewBackupService(cfg.Backup, cfg.MySQL.DSN, lg)
+	if backupErr != nil {
+		lg.Warn("database backup disabled", "error", backupErr)
+	}
+	backupCtx, backupCancel := context.WithCancel(context.Background())
+	defer backupCancel()
+	if backupSvc != nil {
+		backupSvc.Start(backupCtx)
+	}
+
 	r := router.New(router.Deps{
 		DB:        gormDB,
 		Redis:     rdb,
 		Logger:    lg,
 		JWTIssuer: jwtIssuer,
-		AuditSvc:  auditSvc,
+		Mailer:    mailer,
+		CaptchaMgr: captchaMgr,
+		AuditSvc:      auditSvc,
+		UploadDir:     cfg.Upload.Dir,
+		UploadMaxSize: cfg.Upload.MaxSize,
+		WebDir:        cfg.Web.Dir,
+		BackupSvc:     backupSvc,
 	})
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Server.Port),

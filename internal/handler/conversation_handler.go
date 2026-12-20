@@ -116,6 +116,21 @@ func (h *ConversationHandler) ListMessages(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": gin.H{"list": list, "total": total}})
 }
 
+// RecallMessage 撤回自己的私信消息（2 分钟内）
+func (h *ConversationHandler) RecallMessage(c *gin.Context) {
+	userID := c.GetUint64(middleware.ContextUserID)
+	msgID, err := strconv.ParseUint(c.Param("msg_id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid msg_id"})
+		return
+	}
+	if err := h.svc.RecallMessage(c.Request.Context(), userID, msgID); err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok"})
+}
+
 // MarkRead 标记会话中对方发的消息为已读
 func (h *ConversationHandler) MarkRead(c *gin.Context) {
 	userID := c.GetUint64(middleware.ContextUserID)

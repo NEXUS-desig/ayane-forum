@@ -1,0 +1,18 @@
+# 可选：用 Nginx 做 TLS/域名反代。Go 进程本身已服务静态前端，这里只做转发。
+# 证书可用 certbot 获取；把 example.com 换成你的域名。
+server {
+    listen 80;
+    server_name forum.example.com;
+
+    client_max_body_size 5m;
+
+    location / {
+        proxy_pass http://127.0.0.1:1171;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+}

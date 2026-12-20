@@ -23,6 +23,7 @@ type PostService interface {
 	Get(ctx context.Context, postID uint64, viewerID uint64) (*model.Post, error)
 	ListByCategory(ctx context.Context, catID uint64, page, size int) ([]*model.Post, int64, error)
 	ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error)
+	ListLatest(ctx context.Context, page, size int) ([]*model.Post, int64, error)
 	UpdateStatus(ctx context.Context, operatorID, postID uint64, status int8) error
 	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
 	SetAudit(audit AuditService)
@@ -103,7 +104,57 @@ func (s *postService) Create(ctx context.Context, userID, catID uint64, title, c
 		s.logger.Error("create post tx failed", "error", err)
 		return nil, apperr.ErrInternal
 	}
+	if post != nil {
+		s.attachPostMeta(ctx, []*model.Post{post})
+	}
 	return post, nil
+}
+
+// attachPostMeta 批量填充作者/版块/最后回复人，避免列表接口 N+1。
+func (s *postService) attachPostMeta(ctx context.Context, posts []*model.Post) {
+	if len(posts) == 0 {
+		return
+	}
+	if s.userRepo != nil {
+		uidSet := make(map[uint64]struct{}, len(posts)*2)
+		for _, p := range posts {
+			if p.UserID != 0 {
+				uidSet[p.UserID] = struct{}{}
+			}
+			if p.LastReplyUserID != nil {
+				uidSet[*p.LastReplyUserID] = struct{}{}
+			}
+		}
+		uids := make([]uint64, 0, len(uidSet))
+		for id := range uidSet {
+			uids = append(uids, id)
+		}
+		users, err := s.userRepo.GetByIDs(ctx, uids)
+		if err != nil {
+			s.logger.Warn("load post authors failed", "error", err)
+		} else {
+			for _, p := range posts {
+				p.Author = users[p.UserID]
+				if p.LastReplyUserID != nil {
+					p.LastReplyUser = users[*p.LastReplyUserID]
+				}
+			}
+		}
+	}
+	if s.catRepo != nil {
+		cats, err := s.catRepo.List(ctx)
+		if err != nil {
+			s.logger.Warn("load categories for posts failed", "error", err)
+			return
+		}
+		byID := make(map[uint64]*model.Category, len(cats))
+		for _, c := range cats {
+			byID[c.ID] = c
+		}
+		for _, p := range posts {
+			p.Category = byID[p.CategoryID]
+		}
+	}
 }
 
 func (s *postService) Update(ctx context.Context, userID, postID uint64, title, content string) error {
@@ -201,6 +252,7 @@ func (s *postService) Get(ctx context.Context, postID uint64, viewerID uint64) (
 	if viewerID > 0 {
 		go s.incrementView(context.Background(), postID, viewerID)
 	}
+	s.attachPostMeta(ctx, []*model.Post{p})
 	return p, nil
 }
 
@@ -230,7 +282,12 @@ func (s *postService) ListByCategory(ctx context.Context, catID uint64, page, si
 	if size <= 0 || size > 50 {
 		size = 20
 	}
-	return s.postRepo.ListByCategory(ctx, catID, page, size)
+	list, total, err := s.postRepo.ListByCategory(ctx, catID, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.attachPostMeta(ctx, list)
+	return list, total, nil
 }
 
 func (s *postService) ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error) {
@@ -240,7 +297,27 @@ func (s *postService) ListByUser(ctx context.Context, userID uint64, page, size 
 	if size <= 0 || size > 50 {
 		size = 20
 	}
-	return s.postRepo.ListByUser(ctx, userID, page, size)
+	list, total, err := s.postRepo.ListByUser(ctx, userID, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.attachPostMeta(ctx, list)
+	return list, total, nil
+}
+
+func (s *postService) ListLatest(ctx context.Context, page, size int) ([]*model.Post, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 50 {
+		size = 20
+	}
+	list, total, err := s.postRepo.ListLatest(ctx, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.attachPostMeta(ctx, list)
+	return list, total, nil
 }
 
 func (s *postService) UpdateStatus(ctx context.Context, operatorID, postID uint64, status int8) error {

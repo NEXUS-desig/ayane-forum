@@ -20,8 +20,9 @@ func NewChatGroupHandler(svc service.ChatGroupService) *ChatGroupHandler {
 }
 
 type createGroupReq struct {
-	Name        string `json:"name" binding:"required,max=50"`
-	AvatarColor string `json:"avatar_color" binding:"required,len=7"`
+	Name        string  `json:"name" binding:"required,max=50"`
+	AvatarColor string  `json:"avatar_color" binding:"required,len=7"`
+	Description *string `json:"description" binding:"omitempty,max=200"`
 }
 
 func (h *ChatGroupHandler) CreateGroup(c *gin.Context) {
@@ -31,7 +32,7 @@ func (h *ChatGroupHandler) CreateGroup(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": err.Error()})
 		return
 	}
-	g, err := h.svc.CreateGroup(c.Request.Context(), userID, req.Name, req.AvatarColor)
+	g, err := h.svc.CreateGroup(c.Request.Context(), userID, req.Name, req.AvatarColor, req.Description)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -174,6 +175,26 @@ func (h *ChatGroupHandler) ListMessages(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": gin.H{"list": list, "total": total}})
+}
+
+// RecallMessage 撤回群消息。普通成员仅能撤回自己 2 分钟内的；群主/管理员可撤回任何消息。
+func (h *ChatGroupHandler) RecallMessage(c *gin.Context) {
+	userID := c.GetUint64(middleware.ContextUserID)
+	groupID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid id"})
+		return
+	}
+	msgID, err := strconv.ParseUint(c.Param("msg_id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid msg_id"})
+		return
+	}
+	if err := h.svc.RecallMessage(c.Request.Context(), userID, groupID, msgID); err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok"})
 }
 
 func (h *ChatGroupHandler) ListMyGroups(c *gin.Context) {

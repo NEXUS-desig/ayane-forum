@@ -18,4 +18,9 @@ type Comment struct {
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+
+	// 关联展示字段（service 层批量填充，非数据库字段）
+	Author     *User `gorm:"-" json:"author,omitempty"`
+	Liked      bool  `gorm:"-" json:"liked"`
+	ReplyCount int   `gorm:"-" json:"reply_count"`
 }

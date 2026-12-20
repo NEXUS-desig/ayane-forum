@@ -3,6 +3,8 @@ package router
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -12,7 +14,10 @@ import (
 	"forum/internal/middleware"
 	"forum/internal/repository"
 	"forum/internal/service"
+	"forum/internal/webui"
 	"forum/pkg/auth"
+	"forum/pkg/captcha"
+	"forum/pkg/email"
 )
 
 // Deps 路由初始化所需依赖
@@ -21,8 +26,20 @@ type Deps struct {
 	Redis     *redis.Client
 	Logger    *slog.Logger
 	JWTIssuer *auth.JWTIssuer
+	// Mailer 邮件发送器，用于邮箱验证码注册（可为 nil）
+	Mailer *email.Sender
+	// CaptchaMgr 图形验证码管理器，用于注册/登录/发送验证码的人机验证
+	CaptchaMgr *captcha.Manager
 	// AuditSvc 审计服务，由 main.go 构造并注入，便于优雅关闭时调用 Close()
 	AuditSvc service.AuditService
+	// UploadDir 文件上传目录
+	UploadDir string
+	// UploadMaxSize 头像上传大小上限（字节），<=0 时使用 5MB
+	UploadMaxSize int64
+	// WebDir 构建后的前端目录（web/dist），空则关闭 SPA 服务
+	WebDir string
+	// BackupSvc 数据库定时备份服务，可为 nil（备份禁用）
+	BackupSvc *service.BackupService
 }
 
 // New 构建路由引擎，注册所有路由
@@ -56,7 +73,7 @@ func New(deps Deps) *gin.Engine {
 	sessionRepo := repository.NewSessionRepository(deps.Redis)
 
 	// 业务服务层
-	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer)
+	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer, deps.Redis, deps.Mailer)
 	userSvc := service.NewUserService(deps.DB, userRepo)
 	catSvc := service.NewCategoryService(deps.DB, catRepo)
 	postSvc := service.NewPostService(deps.DB, postRepo, catRepo, userRepo, subRepo, likeRepo, favRepo, deps.Redis)
@@ -64,10 +81,10 @@ func New(deps Deps) *gin.Engine {
 	// 通知服务（实现 Notifier 接口，替换 Plan 4/5 的 NoopNotifier）
 	notifySvc := service.NewNotificationService(deps.DB, notifyRepo, postRepo, subRepo)
 
-	commentSvc := service.NewCommentService(deps.DB, commentRepo, postRepo, userRepo, subRepo, notifySvc)
+	commentSvc := service.NewCommentService(deps.DB, commentRepo, postRepo, userRepo, subRepo, notifySvc, likeRepo)
 
 	// 业务服务层（Plan 5）— 复用上面的 postRepo / commentRepo / catRepo / notifySvc
-	interactionSvc := service.NewInteractionService(deps.DB, likeRepo, favRepo, subRepo, postRepo, commentRepo, catRepo, notifySvc)
+	interactionSvc := service.NewInteractionService(deps.DB, likeRepo, favRepo, subRepo, postRepo, commentRepo, catRepo, notifySvc, userRepo)
 
 	// 业务服务层（Plan 7：单聊私信）
 	convSvc := service.NewConversationService(deps.DB, convRepo, onlineRepo, userRepo)
@@ -90,8 +107,8 @@ func New(deps Deps) *gin.Engine {
 
 	// HTTP 处理器层
 	health := handler.NewHealthHandler(deps.DB, deps.Redis)
-	authH := handler.NewAuthHandler(authSvc, sessionRepo)
-	userH := handler.NewUserHandler(userSvc, onlineRepo)
+	authH := handler.NewAuthHandler(authSvc, sessionRepo, deps.CaptchaMgr)
+	userH := handler.NewUserHandler(userSvc, onlineRepo, deps.UploadDir, deps.UploadMaxSize)
 	catH := handler.NewCategoryHandler(catSvc)
 	postH := handler.NewPostHandler(postSvc)
 	commentH := handler.NewCommentHandler(commentSvc)
@@ -99,23 +116,31 @@ func New(deps Deps) *gin.Engine {
 	notifyH := handler.NewNotificationHandler(notifySvc)
 	convH := handler.NewConversationHandler(convSvc)
 	groupH := handler.NewChatGroupHandler(groupSvc)
+	captchaH := handler.NewCaptchaHandler(deps.CaptchaMgr)
+	backupH := handler.NewBackupHandler(deps.BackupSvc)
 
 	// 路由注册
 	r.GET("/health", health.Health)
 
 	api := r.Group("/api")
 	{
+		api.GET("/captcha", captchaH.Generate)
 		api.POST("/register", authH.Register)
+		api.POST("/register/email", authH.RegisterByEmail)
+		api.POST("/auth/send-code", authH.SendCode)
 		api.POST("/login", authH.Login)
 
 		authed := api.Group("")
-		authed.Use(middleware.Auth(deps.JWTIssuer, sessionRepo))
+		authed.Use(middleware.Auth(deps.JWTIssuer, sessionRepo, userRepo))
 		{
 			// 登出（将当前 token 加入黑名单）
 			authed.POST("/auth/logout", authH.Logout)
 
 			authed.GET("/profile", userH.GetProfile)
 			authed.PUT("/profile", userH.UpdateProfile)
+			authed.PUT("/profile/avatar", userH.UploadAvatar)
+			authed.GET("/profile/avatars", userH.ListAvatars)
+			authed.PUT("/profile/avatars/:id", userH.UseAvatar)
 			authed.PUT("/password", userH.ChangePassword)
 
 			// 在线状态查询（任何登录用户均可查）
@@ -172,6 +197,8 @@ func New(deps Deps) *gin.Engine {
 			authed.POST("/conversations/:id/messages", convH.SendMessage)
 			authed.GET("/conversations/:id/messages", convH.ListMessages)
 			authed.PUT("/conversations/:id/read", convH.MarkRead)
+			// 撤回私信消息（2 分钟内，仅发送者本人）
+			authed.DELETE("/conversations/messages/:msg_id", convH.RecallMessage)
 
 			// 在线状态
 			authed.POST("/presence/heartbeat", convH.Heartbeat)
@@ -188,6 +215,8 @@ func New(deps Deps) *gin.Engine {
 			authed.GET("/chat/groups/:id/members", groupH.ListMembers)
 			authed.POST("/chat/groups/:id/messages", groupH.SendMessage)
 			authed.GET("/chat/groups/:id/messages", groupH.ListMessages)
+			// 撤回群消息（普通成员 2 分钟内自己的；群主/管理员任何消息）
+			authed.DELETE("/chat/groups/:id/messages/:msg_id", groupH.RecallMessage)
 
 			// 版主及以上
 			mod := authed.Group("")
@@ -204,8 +233,21 @@ func New(deps Deps) *gin.Engine {
 				admin.PUT("/categories/:id", catH.Update)
 				admin.DELETE("/categories/:id", catH.Delete)
 				admin.PUT("/role", userH.UpdateRole)
-		}
+				admin.GET("/backups", backupH.List)
+				admin.POST("/backups", backupH.Create)
+				admin.GET("/backups/:name", backupH.Download)
+			}
 		}
 	}
+
+	// 确保上传目录存在
+	avatarDir := filepath.Join(deps.UploadDir, "avatars")
+	_ = os.MkdirAll(avatarDir, 0755)
+	// 静态文件服务：映射 /uploads/ 到本地 uploads 目录
+	r.Static("/uploads", deps.UploadDir)
+
+	// 生产环境由同一个进程服务构建后的 SPA（开发时 web.dir 找不到则跳过）
+	webui.Register(r, deps.WebDir, deps.Logger)
+
 	return r
 }

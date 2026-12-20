@@ -126,6 +126,9 @@ func (r *subscriptionRepository) GetSubscribers(ctx context.Context, postID uint
 }
 
 // ListSubscribedPosts 用 JOIN posts 一次查询返回完整帖子对象，避免 N+1。
+// 软删除的帖子（posts.deleted_at IS NULL）不返回。
+// 注意：用 Raw + Scan 而非 Table + Find，避免 GORM 基于 Post 模型自动追加
+// 软删除条件到 post_subscriptions 表（该表无 deleted_at 字段）导致 SQL 错误。
 func (r *subscriptionRepository) ListSubscribedPosts(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error) {
 	var total int64
 	if err := r.db.WithContext(ctx).Model(&model.PostSubscription{}).
@@ -133,13 +136,13 @@ func (r *subscriptionRepository) ListSubscribedPosts(ctx context.Context, userID
 		return nil, 0, err
 	}
 	var list []*model.Post
-	err := r.db.WithContext(ctx).Table("post_subscriptions").
-		Select("posts.*").
-		Joins("JOIN posts ON posts.id = post_subscriptions.post_id").
-		Where("post_subscriptions.user_id = ? AND posts.deleted_at IS NULL", userID).
-		Order("post_subscriptions.created_at DESC").
-		Offset((page - 1) * size).Limit(size).
-		Find(&list).Error
+	err := r.db.WithContext(ctx).
+		Raw(`SELECT posts.* FROM post_subscriptions
+		     JOIN posts ON posts.id = post_subscriptions.post_id
+		     WHERE post_subscriptions.user_id = ? AND posts.deleted_at IS NULL
+		     ORDER BY post_subscriptions.created_at DESC
+		     LIMIT ? OFFSET ?`, userID, size, (page-1)*size).
+		Scan(&list).Error
 	if err != nil {
 		return nil, 0, err
 	}

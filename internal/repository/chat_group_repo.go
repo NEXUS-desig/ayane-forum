@@ -28,6 +28,10 @@ type ChatGroupRepository interface {
 	// 消息
 	CreateMessage(ctx context.Context, tx *gorm.DB, m *model.ChatGroupMessage) error
 	ListMessages(ctx context.Context, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error)
+	// GetMessageByID 按 id 查询单条群消息（撤回时用）
+	GetMessageByID(ctx context.Context, id uint64) (*model.ChatGroupMessage, error)
+	// RecallMessage 将群消息标记为已撤回（设置 recalled_at = now）
+	RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) error
 	// GetLastMessages 批量获取多个群的最后一条消息，返回 map[groupID]*ChatGroupMessage
 	GetLastMessages(ctx context.Context, groupIDs []uint64) (map[uint64]*model.ChatGroupMessage, error)
 	CountMessages(ctx context.Context, groupID uint64) (int64, error)
@@ -161,12 +165,31 @@ func (r *chatGroupRepository) ListMessages(ctx context.Context, groupID uint64, 
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	// 旧→新分页，列表最后一条为最新
-	if err := q.Order("created_at ASC").
+	// page=1 返回最新一页；页内仍按时间正序，方便前端直接渲染
+	if err := q.Order("created_at DESC").
 		Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
 		return nil, 0, err
 	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
 	return list, total, nil
+}
+
+func (r *chatGroupRepository) GetMessageByID(ctx context.Context, id uint64) (*model.ChatGroupMessage, error) {
+	var m model.ChatGroupMessage
+	if err := r.db.WithContext(ctx).First(&m, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &m, nil
+}
+
+func (r *chatGroupRepository) RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) error {
+	return r.txDB(tx).WithContext(ctx).Model(&model.ChatGroupMessage{}).Where("id = ?", id).
+		Update("recalled_at", now).Error
 }
 
 // GetLastMessages 批量获取多个群的最后一条消息（按 id 最大）。

@@ -7,10 +7,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"forum/internal/model"
 	"forum/internal/repository"
 	"forum/pkg/auth"
 	apperr "forum/pkg/errors"
 )
+
+// UserLookup 是鉴权只需要的最小用户查询能力（便于属性测试替换）。
+type UserLookup interface {
+	GetByID(ctx context.Context, id uint64) (*model.User, error)
+}
 
 // context 键名常量
 const (
@@ -51,9 +57,9 @@ func UserID(ctx context.Context) uint64 {
 	return 0
 }
 
-// Auth 校验 JWT，检查黑名单，将 user_id / role / token / 过期时间写入 gin.Context，
-// 并把 userID 与 client IP 注入 request context.Context 供 service 层读取
-func Auth(issuer *auth.JWTIssuer, sessionRepo repository.SessionRepository) gin.HandlerFunc {
+// Auth 校验 JWT，检查黑名单，并以数据库中的当前用户角色为准（角色变更/降级立即生效），
+// 然后把 user_id / role / token / 过期时间写入 gin.Context，把 userID 与 IP 注入 request context。
+func Auth(issuer *auth.JWTIssuer, sessionRepo repository.SessionRepository, userRepo UserLookup) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := extractToken(c)
 		if token == "" {
@@ -77,15 +83,30 @@ func Auth(issuer *auth.JWTIssuer, sessionRepo repository.SessionRepository) gin.
 				return
 			}
 		}
+
+		userID, role := claims.UserID, claims.Role
+		if userRepo != nil {
+			user, err := userRepo.GetByID(c.Request.Context(), claims.UserID)
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"code": apperr.ErrInternal.Code, "msg": apperr.ErrInternal.Msg})
+				return
+			}
+			if user == nil {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": apperr.ErrUnauthorized.Code, "msg": apperr.ErrUnauthorized.Msg})
+				return
+			}
+			userID, role = user.ID, user.Role
+		}
+
 		// 注入 gin.Context 上下文值
-		c.Set(ContextUserID, claims.UserID)
-		c.Set(ContextRole, claims.Role)
+		c.Set(ContextUserID, userID)
+		c.Set(ContextRole, role)
 		c.Set(ContextToken, token)
 		if claims.ExpiresAt != nil {
 			c.Set(ContextTokenExp, claims.ExpiresAt.Time)
 		}
 		// 注入 request context.Context，供 service 层读取 userID / IP
-		ctx := WithUserID(c.Request.Context(), claims.UserID)
+		ctx := WithUserID(c.Request.Context(), userID)
 		ctx = WithClientIP(ctx, c.ClientIP())
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()

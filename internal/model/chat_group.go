@@ -28,14 +28,15 @@ type ChatGroupMember struct {
 	JoinedAt time.Time `gorm:"not null" json:"joined_at"`
 }
 
-// ChatGroupMessage 群消息
+// ChatGroupMessage 群消息，recalled_at 非 null 表示已撤回
 type ChatGroupMessage struct {
-	ID        uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	GroupID   uint64    `gorm:"index:idx_group_created,priority:1;not null" json:"group_id"`
-	SenderID  uint64    `gorm:"not null" json:"sender_id"`
-	Content   string    `gorm:"type:text;not null" json:"content"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         uint64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	GroupID    uint64     `gorm:"index:idx_group_created,priority:1;not null" json:"group_id"`
+	SenderID   uint64     `gorm:"not null" json:"sender_id"`
+	Content    string     `gorm:"type:text;not null" json:"content"`
+	RecalledAt *time.Time `gorm:"column:recalled_at" json:"recalled_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 
 	// 富字段（service 层填充，非数据库字段）
 	Sender *User `gorm:"-" json:"sender,omitempty"`

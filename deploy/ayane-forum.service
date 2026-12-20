@@ -1,0 +1,22 @@
+[Unit]
+Description=Ayane Forum (绫音交流论坛)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ayane
+Group=ayane
+WorkingDirectory=/opt/ayane-forum
+ExecStart=/opt/ayane-forum/ayane-forum
+Environment=FORUM_CONFIG=/etc/ayane-forum/config.yaml
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/ayane-forum
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

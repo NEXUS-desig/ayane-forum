@@ -34,4 +34,9 @@ type Post struct {
 	Liked      bool `gorm:"-" json:"liked"`
 	Favorited  bool `gorm:"-" json:"favorited"`
 	Subscribed bool `gorm:"-" json:"subscribed"`
+
+	// 关联展示字段（service 层批量填充，非数据库字段）
+	Author        *User     `gorm:"-" json:"author,omitempty"`
+	Category      *Category `gorm:"-" json:"category,omitempty"`
+	LastReplyUser *User     `gorm:"-" json:"last_reply_user,omitempty"`
 }

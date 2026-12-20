@@ -116,11 +116,20 @@ func (h *PostHandler) ListByCategory(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": gin.H{"list": list, "total": total}})
 }
 
-// ListByUser 列出当前用户的帖子
+// ListByUser 列出当前用户的帖子；scope=latest 时返回全站最新帖子
 func (h *PostHandler) ListByUser(c *gin.Context) {
 	userID := c.GetUint64(middleware.ContextUserID)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
+	if c.Query("scope") == "latest" {
+		list, total, err := h.svc.ListLatest(c.Request.Context(), page, size)
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": gin.H{"list": list, "total": total}})
+		return
+	}
 	list, total, err := h.svc.ListByUser(c.Request.Context(), userID, page, size)
 	if err != nil {
 		writeError(c, err)

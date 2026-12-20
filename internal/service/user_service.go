@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -15,7 +16,10 @@ import (
 
 // UserService 用户资料相关服务接口
 type UserService interface {
-	UpdateProfile(ctx context.Context, userID uint64, nickname, avatarColor, signature string) error
+	UpdateProfile(ctx context.Context, userID uint64, nickname string, avatarColor, signature *string) error
+	UploadAvatar(ctx context.Context, userID uint64, avatar string) error
+	ListAvatars(ctx context.Context, userID uint64) ([]*model.UserAvatar, error)
+	UseAvatar(ctx context.Context, userID, avatarID uint64) error
 	ChangePassword(ctx context.Context, userID uint64, oldPassword, newPassword string) error
 	GetProfile(ctx context.Context, userID uint64) (*model.User, error)
 	UpdateRole(ctx context.Context, operatorID, targetID uint64, role int8) error
@@ -40,11 +44,66 @@ func (s *userService) SetAudit(audit AuditService) {
 	s.audit = audit
 }
 
-func (s *userService) UpdateProfile(ctx context.Context, userID uint64, nickname, avatarColor, signature string) error {
+func (s *userService) UpdateProfile(ctx context.Context, userID uint64, nickname string, avatarColor, signature *string) error {
+	nickname = strings.TrimSpace(nickname)
 	if nickname == "" {
 		return apperr.ErrBadRequest
 	}
-	return s.userRepo.UpdateProfile(ctx, userID, nickname, avatarColor, signature)
+	cur, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil {
+		return apperr.ErrInternal
+	}
+	if cur == nil {
+		return apperr.ErrNotFound
+	}
+	// 未提交的字段保持原值，避免清空已有头像色/签名
+	color := cur.AvatarColor
+	if avatarColor != nil {
+		color = *avatarColor
+	}
+	sig := cur.Signature
+	if signature != nil {
+		sig = *signature
+	}
+	if err := s.userRepo.UpdateProfile(ctx, userID, nickname, color, sig); err != nil {
+		return apperr.ErrInternal
+	}
+	return nil
+}
+
+func (s *userService) UploadAvatar(ctx context.Context, userID uint64, avatar string) error {
+	if avatar == "" {
+		return apperr.ErrBadRequest
+	}
+	if err := s.userRepo.UpdateAvatar(ctx, userID, avatar); err != nil {
+		return apperr.ErrInternal
+	}
+	// 同步入历史头像表（URL 重复时自动跳过）
+	_ = s.userRepo.CreateAvatar(ctx, userID, avatar)
+	return nil
+}
+
+// ListAvatars 返回当前用户的历史头像列表
+func (s *userService) ListAvatars(ctx context.Context, userID uint64) ([]*model.UserAvatar, error) {
+	return s.userRepo.ListAvatars(ctx, userID, 20)
+}
+
+// UseAvatar 选择某条历史头像作为当前头像（须校验归属）
+func (s *userService) UseAvatar(ctx context.Context, userID, avatarID uint64) error {
+	a, err := s.userRepo.GetAvatar(ctx, avatarID)
+	if err != nil {
+		return apperr.ErrInternal
+	}
+	if a == nil {
+		return apperr.ErrNotFound
+	}
+	if a.UserID != userID {
+		return apperr.ErrForbidden
+	}
+	if err := s.userRepo.UpdateAvatar(ctx, userID, a.Avatar); err != nil {
+		return apperr.ErrInternal
+	}
+	return nil
 }
 
 func (s *userService) ChangePassword(ctx context.Context, userID uint64, oldPassword, newPassword string) error {

@@ -42,6 +42,7 @@ type interactionService struct {
 	postRepo    repository.PostRepository
 	commentRepo repository.CommentRepository
 	catRepo     repository.CategoryRepository
+	userRepo    repository.UserRepository
 	notifier    Notifier
 	logger      *slog.Logger
 }
@@ -55,7 +56,12 @@ func NewInteractionService(
 	commentRepo repository.CommentRepository,
 	catRepo repository.CategoryRepository,
 	notifier Notifier,
+	userRepo ...repository.UserRepository,
 ) InteractionService {
+	var ur repository.UserRepository
+	if len(userRepo) > 0 {
+		ur = userRepo[0]
+	}
 	return &interactionService{
 		db:          db,
 		likeRepo:    likeRepo,
@@ -64,8 +70,52 @@ func NewInteractionService(
 		postRepo:    postRepo,
 		commentRepo: commentRepo,
 		catRepo:     catRepo,
+		userRepo:    ur,
 		notifier:    notifier,
 		logger:      slog.Default(),
+	}
+}
+
+// attachPostListMeta 为收藏/订阅列表批量补充作者与版块信息。
+func (s *interactionService) attachPostListMeta(ctx context.Context, list []*model.Post) {
+	if len(list) == 0 {
+		return
+	}
+	catCache := make(map[uint64]*model.Category)
+	uidSet := make(map[uint64]struct{})
+	for _, p := range list {
+		if s.userRepo != nil && p.UserID != 0 {
+			uidSet[p.UserID] = struct{}{}
+		}
+		if p.Category != nil {
+			continue
+		}
+		cat, ok := catCache[p.CategoryID]
+		if !ok {
+			if c, err := s.catRepo.GetByID(ctx, p.CategoryID); err == nil {
+				cat = c
+			}
+			catCache[p.CategoryID] = cat
+		}
+		if cat != nil {
+			p.Category = cat
+		}
+	}
+	if s.userRepo == nil || len(uidSet) == 0 {
+		return
+	}
+	ids := make([]uint64, 0, len(uidSet))
+	for id := range uidSet {
+		ids = append(ids, id)
+	}
+	users, err := s.userRepo.GetByIDs(ctx, ids)
+	if err != nil {
+		return
+	}
+	for _, p := range list {
+		if u, ok := users[p.UserID]; ok {
+			p.Author = u
+		}
 	}
 }
 
@@ -241,7 +291,15 @@ func (s *interactionService) ListFavorites(ctx context.Context, userID uint64, p
 	if size <= 0 || size > 50 {
 		size = 20
 	}
-	return s.favRepo.ListByUser(ctx, userID, page, size)
+	list, total, err := s.favRepo.ListByUser(ctx, userID, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, p := range list {
+		p.Favorited = true
+	}
+	s.attachPostListMeta(ctx, list)
+	return list, total, nil
 }
 
 func (s *interactionService) SubscribeCategory(ctx context.Context, userID, categoryID uint64) error {
@@ -303,5 +361,13 @@ func (s *interactionService) ListSubscribedPosts(ctx context.Context, userID uin
 	if size <= 0 || size > 50 {
 		size = 20
 	}
-	return s.subRepo.ListSubscribedPosts(ctx, userID, page, size)
+	list, total, err := s.subRepo.ListSubscribedPosts(ctx, userID, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, p := range list {
+		p.Subscribed = true
+	}
+	s.attachPostListMeta(ctx, list)
+	return list, total, nil
 }

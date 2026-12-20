@@ -1,0 +1,50 @@
+# 绫音交流论坛 生产配置模板
+# install.sh 会生成 /etc/ayane-forum/config.yaml（0600），一般不需要手动改这里。
+
+server:
+  port: 1171
+
+web:
+  dir: "/opt/ayane-forum/web/dist"
+
+mysql:
+  dsn: "__DSN__"
+  max_open_conns: 50
+  max_idle_conns: 10
+
+redis:
+  addr: "127.0.0.1:6379"
+  db: 0
+  password: ""
+
+jwt:
+  secret: "__JWT_SECRET__"
+  access_ttl: "24h"
+  issuer: "forum"
+
+admin:
+  username: "admin"
+  password: "__ADMIN_PASSWORD__"
+
+smtp:
+  host: ""
+  port: 465
+  username: ""
+  password: ""
+  from: ""
+
+log:
+  level: "info"
+  dir: "/var/lib/ayane-forum/logs"
+  max_size_mb: 100
+  max_backups: 7
+  max_age_days: 30
+
+upload:
+  dir: "/var/lib/ayane-forum/uploads"
+  max_size: 5242880
+
+backup:
+  dir: "/var/lib/ayane-forum/backups"
+  interval_hours: 6
+  keep: 28

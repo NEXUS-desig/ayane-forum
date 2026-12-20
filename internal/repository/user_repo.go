@@ -15,10 +15,17 @@ type UserRepository interface {
 	GetByID(ctx context.Context, id uint64) (*model.User, error)
 	GetByIDs(ctx context.Context, ids []uint64) (map[uint64]*model.User, error)
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
+	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	UpdateProfile(ctx context.Context, id uint64, nickname, avatarColor, signature string) error
+	UpdateAvatar(ctx context.Context, id uint64, avatar string) error
 	UpdatePassword(ctx context.Context, id uint64, passwordHash string) error
 	UpdateRole(ctx context.Context, id uint64, role int8) error
 	IncrementCount(ctx context.Context, tx *gorm.DB, id uint64, field string, delta int) error
+
+	// 历史头像
+	CreateAvatar(ctx context.Context, userID uint64, avatar string) error
+	ListAvatars(ctx context.Context, userID uint64, limit int) ([]*model.UserAvatar, error)
+	GetAvatar(ctx context.Context, id uint64) (*model.UserAvatar, error)
 }
 
 type userRepository struct {
@@ -76,6 +83,17 @@ func (r *userRepository) GetByUsername(ctx context.Context, username string) (*m
 	return &u, nil
 }
 
+func (r *userRepository) GetByEmail(ctx context.Context, email string) (*model.User, error) {
+	var u model.User
+	if err := r.db.WithContext(ctx).Where("email = ?", email).First(&u).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &u, nil
+}
+
 func (r *userRepository) UpdateProfile(ctx context.Context, id uint64, nickname, avatarColor, signature string) error {
 	return r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
 		Updates(map[string]interface{}{
@@ -83,6 +101,11 @@ func (r *userRepository) UpdateProfile(ctx context.Context, id uint64, nickname,
 			"avatar_color": avatarColor,
 			"signature":    signature,
 		}).Error
+}
+
+func (r *userRepository) UpdateAvatar(ctx context.Context, id uint64, avatar string) error {
+	return r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+		Update("avatar", avatar).Error
 }
 
 func (r *userRepository) UpdatePassword(ctx context.Context, id uint64, passwordHash string) error {
@@ -102,4 +125,49 @@ func (r *userRepository) IncrementCount(ctx context.Context, tx *gorm.DB, id uin
 	}
 	return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
 		UpdateColumn(field, gorm.Expr(field+" + ?", delta)).Error
+}
+
+// CreateAvatar 写入一条历史头像记录（如果该 URL 已存在则跳过）
+func (r *userRepository) CreateAvatar(ctx context.Context, userID uint64, avatar string) error {
+	// 同一用户相同 URL 不重复记录
+	var existing model.UserAvatar
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND avatar = ?", userID, avatar).
+		First(&existing).Error
+	if err == nil {
+		return nil // 已存在，跳过
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	return r.db.WithContext(ctx).Create(&model.UserAvatar{
+		UserID: userID,
+		Avatar: avatar,
+	}).Error
+}
+
+// ListAvatars 按时间倒序返回历史头像
+func (r *userRepository) ListAvatars(ctx context.Context, userID uint64, limit int) ([]*model.UserAvatar, error) {
+	var list []*model.UserAvatar
+	if limit <= 0 {
+		limit = 20
+	}
+	err := r.db.WithContext(ctx).
+		Where("user_id = ?", userID).
+		Order("created_at DESC").
+		Limit(limit).
+		Find(&list).Error
+	return list, err
+}
+
+// GetAvatar 按 ID 查询单条历史头像
+func (r *userRepository) GetAvatar(ctx context.Context, id uint64) (*model.UserAvatar, error) {
+	var a model.UserAvatar
+	if err := r.db.WithContext(ctx).First(&a, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &a, nil
 }

@@ -20,13 +20,14 @@ type Conversation struct {
 	LastMessageUser *User  `gorm:"-" json:"last_message_user,omitempty"`
 }
 
-// Message 单聊消息，read_at 为 null 表示未读
+// Message 单聊消息，read_at 为 null 表示未读，recalled_at 非 null 表示已撤回
 type Message struct {
 	ID             uint64     `gorm:"primaryKey;autoIncrement" json:"id"`
 	ConversationID uint64     `gorm:"column:conversation_id;not null;index:idx_conv_created,priority:1" json:"conversation_id"`
 	SenderID       uint64     `gorm:"column:sender_id;not null" json:"sender_id"`
 	Content        string     `gorm:"type:text;not null" json:"content"`
 	ReadAt         *time.Time `gorm:"column:read_at" json:"read_at"`
+	RecalledAt     *time.Time `gorm:"column:recalled_at" json:"recalled_at"`
 	CreatedAt      time.Time  `gorm:"index:idx_conv_created,priority:2" json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 

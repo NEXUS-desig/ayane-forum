@@ -24,6 +24,8 @@ type ConversationService interface {
 	// ListMessages 列出会话消息，按 created_at ASC
 	// 首次拉取（第一页）时把对方发的未读消息标记已读并同步 Redis
 	ListMessages(ctx context.Context, userID, conversationID uint64, page, size int) ([]*model.Message, int64, error)
+	// RecallMessage 撤回自己的消息（仅发送者本人，2 分钟内）
+	RecallMessage(ctx context.Context, userID, messageID uint64) error
 	// MarkRead 标记会话中对方发的消息为已读
 	MarkRead(ctx context.Context, userID, conversationID uint64) error
 	// GetUnreadCounts 从 Redis 读取用户的未读数 map[conversationID]int
@@ -91,6 +93,11 @@ func (s *conversationService) GetOrCreateConversation(ctx context.Context, userA
 	if err != nil {
 		s.logger.Error("get or create conversation failed", "error", err)
 		return nil, apperr.ErrInternal
+	}
+	// 填充对方信息与未读数，前端可直接展示
+	conv.OtherUser = peer
+	if unreadMap, err := s.onlineRepo.GetAllUnread(ctx, userA); err == nil {
+		conv.UnreadCount = int(unreadMap[conv.ID])
 	}
 	return conv, nil
 }
@@ -268,11 +275,45 @@ func (s *conversationService) ListMessages(ctx context.Context, userID, conversa
 		s.logger.Error("list messages failed", "error", err)
 		return nil, 0, apperr.ErrInternal
 	}
-	// 填充 IsRead 富字段
+	// 填充 IsRead 富字段；清空已撤回消息的内容（前端据 recalled_at 判断显示"已撤回"）
 	for _, m := range list {
 		m.IsRead = m.ReadAt != nil
+		if m.RecalledAt != nil {
+			m.Content = ""
+		}
 	}
 	return list, total, nil
+}
+
+// recallTimeLimit 消息撤回时间窗口（2 分钟）
+const recallTimeLimit = 2 * time.Minute
+
+// RecallMessage 撤回私信消息。
+// 规则：仅发送者本人可撤回，且须在发送后 2 分钟内。
+func (s *conversationService) RecallMessage(ctx context.Context, userID, messageID uint64) error {
+	msg, err := s.convRepo.GetMessageByID(ctx, messageID)
+	if err != nil {
+		s.logger.Error("get message failed", "error", err)
+		return apperr.ErrInternal
+	}
+	if msg == nil {
+		return apperr.ErrNotFound
+	}
+	if msg.SenderID != userID {
+		return apperr.ErrForbidden
+	}
+	if msg.RecalledAt != nil {
+		return apperr.New(40009, 400, "该消息已撤回")
+	}
+	if time.Since(msg.CreatedAt) > recallTimeLimit {
+		return apperr.New(40010, 400, "超过 2 分钟，无法撤回")
+	}
+	now := time.Now()
+	if err := s.convRepo.RecallMessage(ctx, nil, messageID, now); err != nil {
+		s.logger.Error("recall message failed", "error", err)
+		return apperr.ErrInternal
+	}
+	return nil
 }
 
 func (s *conversationService) MarkRead(ctx context.Context, userID, conversationID uint64) error {

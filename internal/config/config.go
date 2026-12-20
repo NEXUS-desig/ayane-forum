@@ -9,11 +9,30 @@ import (
 
 type Config struct {
 	Server ServerConfig `mapstructure:"server"`
+	Web    WebConfig    `mapstructure:"web"`
 	MySQL  MySQLConfig  `mapstructure:"mysql"`
 	Redis  RedisConfig  `mapstructure:"redis"`
 	JWT    JWTConfig    `mapstructure:"jwt"`
 	Admin  AdminConfig  `mapstructure:"admin"`
+	SMTP   SMTPConfig   `mapstructure:"smtp"`
 	Log    LogConfig    `mapstructure:"log"`
+	Upload UploadConfig `mapstructure:"upload"`
+	Backup BackupConfig `mapstructure:"backup"`
+}
+
+type BackupConfig struct {
+	Dir           string `mapstructure:"dir"`
+	IntervalHours int    `mapstructure:"interval_hours"`
+	Keep          int    `mapstructure:"keep"`
+}
+
+type WebConfig struct {
+	Dir string `mapstructure:"dir"`
+}
+
+type UploadConfig struct {
+	Dir     string `mapstructure:"dir"`
+	MaxSize int64  `mapstructure:"max_size"`
 }
 
 type ServerConfig struct {
@@ -48,6 +67,14 @@ type AdminConfig struct {
 	Password string `mapstructure:"password"`
 }
 
+type SMTPConfig struct {
+	Host     string `mapstructure:"host"`
+	Port     int    `mapstructure:"port"`
+	Username string `mapstructure:"username"`
+	Password string `mapstructure:"password"`
+	From     string `mapstructure:"from"`
+}
+
 type LogConfig struct {
 	Level      string `mapstructure:"level"`
 	Dir        string `mapstructure:"dir"`
@@ -65,6 +92,18 @@ func Load(path string) (*Config, error) {
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	if cfg.Web.Dir == "" {
+		cfg.Web.Dir = "web/dist"
+	}
+	if cfg.Backup.Dir == "" {
+		cfg.Backup.Dir = "backups"
+	}
+	if cfg.Backup.IntervalHours <= 0 {
+		cfg.Backup.IntervalHours = 6
+	}
+	if cfg.Backup.Keep <= 0 {
+		cfg.Backup.Keep = 28
 	}
 	return &cfg, nil
 }

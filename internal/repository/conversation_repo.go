@@ -19,6 +19,10 @@ type ConversationRepository interface {
 
 	CreateMessage(ctx context.Context, tx *gorm.DB, m *model.Message) error
 	ListMessages(ctx context.Context, conversationID uint64, page, size int) ([]*model.Message, int64, error)
+	// GetMessageByID 按 id 查询单条消息（撤回时用）
+	GetMessageByID(ctx context.Context, id uint64) (*model.Message, error)
+	// RecallMessage 将消息标记为已撤回（设置 recalled_at = now）
+	RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) error
 	// GetLastMessages 批量获取多个会话的最后一条消息，返回 map[conversationID]*Message
 	GetLastMessages(ctx context.Context, conversationIDs []uint64) (map[uint64]*model.Message, error)
 	// MarkMessagesRead 将会话中对方发的未读消息标记已读，返回受影响行数
@@ -98,11 +102,35 @@ func (r *conversationRepository) ListMessages(ctx context.Context, conversationI
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if err := q.Order("created_at ASC").
+	// page=1 返回最新一页；页内仍按时间正序，方便前端直接渲染
+	if err := q.Order("created_at DESC").
 		Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
 		return nil, 0, err
 	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
 	return list, total, nil
+}
+
+func (r *conversationRepository) GetMessageByID(ctx context.Context, id uint64) (*model.Message, error) {
+	var m model.Message
+	if err := r.db.WithContext(ctx).First(&m, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &m, nil
+}
+
+func (r *conversationRepository) RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) error {
+	db := r.db
+	if tx != nil {
+		db = tx
+	}
+	return db.WithContext(ctx).Model(&model.Message{}).Where("id = ?", id).
+		Update("recalled_at", now).Error
 }
 
 // GetLastMessages 批量获取多个会话的最后一条消息（按 id 最大）。

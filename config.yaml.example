@@ -2,7 +2,10 @@
 # 复制为 config.yaml 并修改对应配置
 
 server:
-  port: 8080
+  port: 10086   # 开发 / Docker 使用 10086；生产 install.sh 会生成 1171
+
+web:
+  dir: "web/dist"
 
 mysql:
   # 本机直连：root:你的密码@tcp(127.0.0.1:3306)/forum
@@ -18,13 +21,13 @@ redis:
   password: ""
 
 jwt:
-  secret: "change-me-to-a-random-secret-key"
+  secret: "请替换为随机字符串（至少 32 位）"
   access_ttl: "24h"
   issuer: "forum"
 
 admin:
   username: "admin"
-  password: "admin123"
+  password: "请替换为管理员密码"
 
 log:
   level: "info"
@@ -32,3 +35,12 @@ log:
   max_size_mb: 100
   max_backups: 7
   max_age_days: 30
+
+upload:
+  dir: "uploads"
+  max_size: 5242880  # 5MB
+
+backup:
+  dir: "backups"
+  interval_hours: 6
+  keep: 28

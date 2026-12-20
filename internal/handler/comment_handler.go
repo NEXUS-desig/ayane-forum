@@ -67,7 +67,8 @@ func (h *CommentHandler) ListByPost(c *gin.Context) {
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
-	list, total, err := h.svc.ListByPost(c.Request.Context(), postID, page, size)
+	viewerID := c.GetUint64(middleware.ContextUserID)
+	list, total, err := h.svc.ListByPost(c.Request.Context(), postID, viewerID, page, size)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -84,7 +85,8 @@ func (h *CommentHandler) ListReplies(c *gin.Context) {
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
-	list, total, err := h.svc.ListReplies(c.Request.Context(), parentID, page, size)
+	viewerID := c.GetUint64(middleware.ContextUserID)
+	list, total, err := h.svc.ListReplies(c.Request.Context(), parentID, viewerID, page, size)
 	if err != nil {
 		writeError(c, err)
 		return

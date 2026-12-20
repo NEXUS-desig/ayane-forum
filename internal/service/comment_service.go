@@ -17,8 +17,8 @@ import (
 type CommentService interface {
 	Create(ctx context.Context, postID, userID, parentID uint64, content string) (*model.Comment, error)
 	Delete(ctx context.Context, userID, commentID uint64) error
-	ListByPost(ctx context.Context, postID uint64, page, size int) ([]*model.Comment, int64, error)
-	ListReplies(ctx context.Context, parentID uint64, page, size int) ([]*model.Comment, int64, error)
+	ListByPost(ctx context.Context, postID, viewerID uint64, page, size int) ([]*model.Comment, int64, error)
+	ListReplies(ctx context.Context, parentID, viewerID uint64, page, size int) ([]*model.Comment, int64, error)
 	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
 	SetAudit(audit AuditService)
 }
@@ -29,6 +29,7 @@ type commentService struct {
 	postRepo    repository.PostRepository
 	userRepo    repository.UserRepository
 	subRepo     repository.SubscriptionRepository
+	likeRepo    repository.LikeRepository
 	notifier    Notifier
 	logger      *slog.Logger
 	audit       AuditService
@@ -47,13 +48,19 @@ func NewCommentService(
 	userRepo repository.UserRepository,
 	subRepo repository.SubscriptionRepository,
 	notifier Notifier,
+	likeRepo ...repository.LikeRepository,
 ) CommentService {
+	var lr repository.LikeRepository
+	if len(likeRepo) > 0 {
+		lr = likeRepo[0]
+	}
 	return &commentService{
 		db:          db,
 		commentRepo: commentRepo,
 		postRepo:    postRepo,
 		userRepo:    userRepo,
 		subRepo:     subRepo,
+		likeRepo:    lr,
 		notifier:    notifier,
 		logger:      slog.Default(),
 	}
@@ -127,7 +134,35 @@ func (s *commentService) Create(ctx context.Context, postID, userID, parentID ui
 		}()
 		s.notifier.OnCommentCreated(context.Background(), postID, userID, c.ID)
 	}()
+	if c != nil {
+		s.attachCommentAuthors(ctx, []*model.Comment{c})
+	}
 	return c, nil
+}
+
+// attachCommentAuthors 批量填充评论作者，避免列表 N+1。
+func (s *commentService) attachCommentAuthors(ctx context.Context, list []*model.Comment) {
+	if len(list) == 0 || s.userRepo == nil {
+		return
+	}
+	uidSet := make(map[uint64]struct{}, len(list))
+	for _, c := range list {
+		if c.UserID != 0 {
+			uidSet[c.UserID] = struct{}{}
+		}
+	}
+	uids := make([]uint64, 0, len(uidSet))
+	for id := range uidSet {
+		uids = append(uids, id)
+	}
+	users, err := s.userRepo.GetByIDs(ctx, uids)
+	if err != nil {
+		s.logger.Warn("load comment authors failed", "error", err)
+		return
+	}
+	for _, c := range list {
+		c.Author = users[c.UserID]
+	}
 }
 
 // Delete 删除评论（作者本人或版主及以上）
@@ -167,25 +202,65 @@ func (s *commentService) Delete(ctx context.Context, userID, commentID uint64) e
 }
 
 // ListByPost 分页列出帖子主楼层评论
-func (s *commentService) ListByPost(ctx context.Context, postID uint64, page, size int) ([]*model.Comment, int64, error) {
+func (s *commentService) ListByPost(ctx context.Context, postID, viewerID uint64, page, size int) ([]*model.Comment, int64, error) {
 	if page < 1 {
 		page = 1
 	}
 	if size <= 0 || size > 100 {
 		size = 20
 	}
-	return s.commentRepo.ListByPost(ctx, postID, page, size)
+	list, total, err := s.commentRepo.ListByPost(ctx, postID, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.attachCommentAuthors(ctx, list)
+	s.attachCommentMeta(ctx, list, viewerID, true)
+	return list, total, nil
 }
 
 // ListReplies 分页列出楼中楼回复
-func (s *commentService) ListReplies(ctx context.Context, parentID uint64, page, size int) ([]*model.Comment, int64, error) {
+func (s *commentService) ListReplies(ctx context.Context, parentID, viewerID uint64, page, size int) ([]*model.Comment, int64, error) {
 	if page < 1 {
 		page = 1
 	}
 	if size <= 0 || size > 100 {
 		size = 20
 	}
-	return s.commentRepo.ListReplies(ctx, parentID, page, size)
+	list, total, err := s.commentRepo.ListReplies(ctx, parentID, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.attachCommentAuthors(ctx, list)
+	s.attachCommentMeta(ctx, list, viewerID, false)
+	return list, total, nil
+}
+
+// attachCommentMeta 批量填充当前用户点赞状态与主楼层回复数。
+func (s *commentService) attachCommentMeta(ctx context.Context, list []*model.Comment, viewerID uint64, withReplyCount bool) {
+	if len(list) == 0 {
+		return
+	}
+	if viewerID > 0 && s.likeRepo != nil {
+		for _, c := range list {
+			if liked, err := s.likeRepo.IsCommentLiked(ctx, viewerID, c.ID); err == nil {
+				c.Liked = liked
+			}
+		}
+	}
+	if withReplyCount {
+		ids := make([]uint64, 0, len(list))
+		for _, c := range list {
+			ids = append(ids, c.ID)
+		}
+		counts, err := s.commentRepo.CountRepliesByParents(ctx, ids)
+		if err != nil {
+			s.logger.Warn("count comment replies failed", "error", err)
+			return
+		}
+		for _, c := range list {
+			c.ReplyCount = counts[c.ID]
+		}
+	}
 }
 
 // nilIfZero 当 v 为 0 时返回 nil，否则返回 &v
