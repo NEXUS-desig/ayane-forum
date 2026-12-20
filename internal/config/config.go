@@ -36,7 +36,9 @@ type UploadConfig struct {
 }
 
 type ServerConfig struct {
-	Port int `mapstructure:"port"`
+	// Host 监听地址；留空等价于所有网卡（":port"），反代部署时建议 127.0.0.1。
+	Host string `mapstructure:"host"`
+	Port int    `mapstructure:"port"`
 }
 
 type MySQLConfig struct {
