@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
 import { useCategoryStore } from '../stores/categoryStore'
@@ -6,8 +6,9 @@ import { useNotifyStore } from '../stores/notifyStore'
 import { postApi } from '../api/post'
 import type { Post } from '../types'
 import PostCard from '../components/post/PostCard'
-import Loading from '../components/common/Loading'
 import Empty from '../components/common/Empty'
+import ErrorState from '../components/common/ErrorState'
+import { PostListSkeleton } from '../components/common/Skeleton'
 import Pagination from '../components/common/Pagination'
 import Icon from '../components/common/Icon'
 import { formatCount } from '../utils/format'
@@ -43,7 +44,7 @@ function GuestLanding() {
         <div className="grid lg:grid-cols-[1.05fr_0.95fr]">
           <div className="relative p-7 sm:p-11 lg:p-14 flex flex-col justify-center grid-paper">
             <div className="flex items-center gap-2.5 mb-6">
-              <span className="tag tag-primary">AYANE FORUM</span>
+              <span className="tag tag-primary">AYANE FORUM · 2.0</span>
               <span className="eyebrow-muted">玩家交流区 · EST. 2026</span>
             </div>
             <h1 className="display-title text-[34px] sm:text-[46px] lg:text-[52px] text-[var(--color-text-primary)]">
@@ -149,6 +150,8 @@ function GuestLanding() {
 function Dashboard() {
   const user = useAuthStore((s) => s.user)
   const categories = useCategoryStore((s) => s.categories)
+  const categoriesLoading = useCategoryStore((s) => s.loading)
+  const categoriesError = useCategoryStore((s) => s.error)
   const loadCategories = useCategoryStore((s) => s.load)
   const unreadCount = useNotifyStore((s) => s.unreadCount)
   const msgUnread = useNotifyStore((s) => s.messageUnread) + useNotifyStore((s) => s.groupUnread)
@@ -156,29 +159,52 @@ function Dashboard() {
   const [posts, setPosts] = useState<Post[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
+  const [latestError, setLatestError] = useState(false)
   const [myTotal, setMyTotal] = useState<number | null>(null)
+  const latestReqRef = useRef(0)
 
   useEffect(() => {
     loadCategories()
   }, [loadCategories])
 
-  useEffect(() => {
-    setPosts(null)
-    postApi
-      .listLatest(page, PAGE_SIZE)
-      .then((res) => {
+  const loadLatest = useCallback(
+    async (target = page) => {
+      const req = ++latestReqRef.current
+      setPosts(null)
+      setLatestError(false)
+      try {
+        const res = await postApi.listLatest(target, PAGE_SIZE)
+        if (req !== latestReqRef.current) return
         setPosts(res.data.list || [])
         setTotal(res.data.total)
-      })
-      .catch(() => setPosts([]))
+      } catch {
+        if (req !== latestReqRef.current) return
+        setLatestError(true)
+        setPosts([])
+      }
+    },
+    [page],
+  )
+
+  useEffect(() => {
+    loadLatest(page)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page])
 
   useEffect(() => {
     postApi
       .listByUser(1, 1)
       .then((res) => setMyTotal(res.data.total))
-      .catch(() => setMyTotal(0))
+      .catch(() => setMyTotal(null))
   }, [])
+
+  function changePage(next: number) {
+    setPage(next)
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.setTimeout(() => {
+      document.getElementById('latest-threads')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    }, 0)
+  }
 
   const now = new Date()
   const hour = now.getHours()
@@ -252,12 +278,28 @@ function Dashboard() {
           </div>
           <span className="eyebrow-muted hidden sm:block">{String(categories.length).padStart(2, '0')} CHANNELS</span>
         </div>
-        {categories.length === 0 ? (
+        {categoriesLoading && categories.length === 0 ? (
+          <div className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-3" role="status" aria-label="正在加载版块">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="category-card">
+                <div className="skeleton h-3 w-8 rounded" />
+                <div className="space-y-2">
+                  <div className="skeleton h-4 w-24 rounded" />
+                  <div className="skeleton h-3 w-full rounded" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : categoriesError && categories.length === 0 ? (
+          <div className="panel">
+            <ErrorState compact title="版块加载失败" description="暂时无法获取版块列表。" onRetry={() => loadCategories(true)} />
+          </div>
+        ) : categories.length === 0 ? (
           <div className="panel">
             <Empty title="还没有版块" description="管理员创建版块后会显示在这里" />
           </div>
         ) : (
-          <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          <div className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-3">
             {categories.map((cat, i) => (
               <Link key={cat.id} to={`/category/${cat.id}`} className="category-card group">
                 <div className="flex items-start justify-between gap-3">
@@ -273,7 +315,7 @@ function Dashboard() {
                   </p>
                   <div className="mt-3 pt-3 border-t border-[var(--color-border)] flex items-center justify-between font-mono text-[10.5px] text-[var(--color-text-muted)]">
                     <span>帖子 {cat.post_count}</span>
-                    <span className="text-[var(--color-text-secondary)] group-hover:text-[var(--color-primary)] transition-colors">
+                    <span className="hidden text-[var(--color-text-secondary)] transition-colors group-hover:text-[var(--color-primary)] sm:inline">
                       进入版块
                     </span>
                   </div>
@@ -285,7 +327,7 @@ function Dashboard() {
       </section>
 
       {/* Latest + side */}
-      <section className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-6 items-start">
+      <section id="latest-threads" className="grid scroll-mt-20 xl:grid-cols-[minmax(0,1fr)_300px] gap-6 items-start">
         <div>
           <div className="section-head">
             <div>
@@ -297,10 +339,18 @@ function Dashboard() {
               发帖
             </Link>
           </div>
-          <div className="panel overflow-hidden">
-            {posts === null ? (
-              <Loading label="加载讨论" />
-            ) : posts.length === 0 ? (
+          {posts === null ? (
+            <PostListSkeleton rows={5} />
+          ) : latestError ? (
+            <div className="panel">
+              <ErrorState
+                title="讨论列表加载失败"
+                description="可能是网络波动，帖子的内容还在原处。"
+                onRetry={() => loadLatest()}
+              />
+            </div>
+          ) : posts.length === 0 ? (
+            <div className="panel">
               <Empty
                 title="还没有帖子"
                 description="成为第一个发帖的人吧"
@@ -310,15 +360,15 @@ function Dashboard() {
                   </Link>
                 }
               />
-            ) : (
-              <>
-                {posts.map((p, i) => (
-                  <PostCard key={p.id} post={p} showCategory index={(page - 1) * PAGE_SIZE + i} />
-                ))}
-                <Pagination page={page} total={total} size={PAGE_SIZE} onChange={setPage} />
-              </>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="panel overflow-hidden">
+              {posts.map((p, i) => (
+                <PostCard key={p.id} post={p} showCategory index={(page - 1) * PAGE_SIZE + i} />
+              ))}
+              <Pagination page={page} total={total} size={PAGE_SIZE} onChange={changePage} />
+            </div>
+          )}
         </div>
 
         <aside className="space-y-4 xl:sticky xl:top-20">

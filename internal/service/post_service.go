@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -38,6 +39,7 @@ type postService struct {
 	likeRepo repository.LikeRepository
 	favRepo  repository.FavoriteRepository
 	rdb      *redis.Client
+	viewSem  chan struct{}
 	logger   *slog.Logger
 	audit    AuditService
 }
@@ -58,13 +60,25 @@ func NewPostService(db *gorm.DB, postRepo repository.PostRepository, catRepo rep
 		likeRepo: likeRepo,
 		favRepo:  favRepo,
 		rdb:      rdb,
+		viewSem:  make(chan struct{}, 128),
 		logger:   slog.Default(),
 	}
 }
 
-func (s *postService) Create(ctx context.Context, userID, catID uint64, title, content string) (*model.Post, error) {
+// validatePostContent 校验标题/正文长度（与 handler 的 binding 规则一致）
+func validatePostContent(title, content string) error {
 	if title == "" || content == "" {
-		return nil, apperr.ErrBadRequest
+		return apperr.ErrBadRequest
+	}
+	if utf8.RuneCountInString(title) > 100 {
+		return apperr.New(40001, 400, "标题过长（最多 100 字）")
+	}
+	return nil
+}
+
+func (s *postService) Create(ctx context.Context, userID, catID uint64, title, content string) (*model.Post, error) {
+	if err := validatePostContent(title, content); err != nil {
+		return nil, err
 	}
 	// 校验版块存在
 	cat, err := s.catRepo.GetByID(ctx, catID)
@@ -158,8 +172,8 @@ func (s *postService) attachPostMeta(ctx context.Context, posts []*model.Post) {
 }
 
 func (s *postService) Update(ctx context.Context, userID, postID uint64, title, content string) error {
-	if title == "" || content == "" {
-		return apperr.ErrBadRequest
+	if err := validatePostContent(title, content); err != nil {
+		return err
 	}
 	p, err := s.postRepo.GetByID(ctx, postID)
 	if err != nil {
@@ -248,9 +262,20 @@ func (s *postService) Get(ctx context.Context, postID uint64, viewerID uint64) (
 			}
 		}
 	}
-	// 浏览计数：Redis 限流，5 分钟内同一用户重复访问只计一次
-	if viewerID > 0 {
-		go s.incrementView(context.Background(), postID, viewerID)
+	// 浏览计数：Redis 限流，5 分钟内同一用户重复访问只计一次。
+	// 使用有界信号量异步执行，避免高并发下无限制堆积 goroutine。
+	if viewerID > 0 && s.rdb != nil {
+		select {
+		case s.viewSem <- struct{}{}:
+			go func() {
+				defer func() { <-s.viewSem }()
+				vctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				s.incrementView(vctx, postID, viewerID)
+			}()
+		default:
+			// 队列已满则跳过本次计数，不影响主流程
+		}
 	}
 	s.attachPostMeta(ctx, []*model.Post{p})
 	return p, nil
@@ -331,5 +356,15 @@ func (s *postService) UpdateStatus(ctx context.Context, operatorID, postID uint6
 	if status < model.PostStatusNormal || status > model.PostStatusEssence {
 		return apperr.ErrBadRequest
 	}
-	return s.postRepo.UpdateStatus(ctx, postID, status)
+	post, err := s.postRepo.GetByID(ctx, postID)
+	if err != nil {
+		return apperr.ErrInternal
+	}
+	if post == nil {
+		return apperr.ErrNotFound
+	}
+	if err := s.postRepo.UpdateStatus(ctx, postID, status); err != nil {
+		return apperr.ErrInternal
+	}
+	return nil
 }

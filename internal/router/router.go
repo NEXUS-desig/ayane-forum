@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -40,13 +41,35 @@ type Deps struct {
 	WebDir string
 	// BackupSvc 数据库定时备份服务，可为 nil（备份禁用）
 	BackupSvc *service.BackupService
+	// ShutdownCtx 进程退出时取消，用于停止后台定时任务（如通知清理）；nil 时使用 Background
+	ShutdownCtx context.Context
 }
 
 // New 构建路由引擎，注册所有路由
 func New(deps Deps) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
 	r := gin.New()
-	r.Use(middleware.Recovery(deps.Logger), middleware.RequestLog(deps.Logger))
+	// 仅信任本机反向代理（部署指南中的 nginx 监听 127.0.0.1），
+	// 避免任意来源伪造 X-Forwarded-For 绕过按 IP 限流、污染审计 IP。
+	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
+	// 请求体大小上限：头像上传上限 + 1MB multipart 开销，且不低于 8MB（覆盖长帖子 JSON）
+	uploadMax := deps.UploadMaxSize
+	if uploadMax <= 0 {
+		uploadMax = 5 << 20
+	}
+	bodyLimit := uploadMax + (1 << 20)
+	if bodyLimit < 8<<20 {
+		bodyLimit = 8 << 20
+	}
+	r.Use(
+		middleware.Recovery(deps.Logger),
+		middleware.RequestLog(deps.Logger),
+		middleware.SecurityHeaders(),
+		middleware.BodyLimit(bodyLimit),
+	)
 
 	// 数据访问层
 	userRepo := repository.NewUserRepository(deps.DB)
@@ -74,7 +97,7 @@ func New(deps Deps) *gin.Engine {
 
 	// 业务服务层
 	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer, deps.Redis, deps.Mailer)
-	userSvc := service.NewUserService(deps.DB, userRepo)
+	userSvc := service.NewUserService(deps.DB, userRepo, deps.Redis)
 	catSvc := service.NewCategoryService(deps.DB, catRepo)
 	postSvc := service.NewPostService(deps.DB, postRepo, catRepo, userRepo, subRepo, likeRepo, favRepo, deps.Redis)
 
@@ -103,7 +126,11 @@ func New(deps Deps) *gin.Engine {
 
 	// 启动已读通知定时清理（每 24 小时，保留 90 天）
 	cleanup := service.NewCleanupService(notifyRepo)
-	cleanup.Start(context.Background())
+	shutdownCtx := deps.ShutdownCtx
+	if shutdownCtx == nil {
+		shutdownCtx = context.Background()
+	}
+	cleanup.Start(shutdownCtx)
 
 	// HTTP 处理器层
 	health := handler.NewHealthHandler(deps.DB, deps.Redis)
@@ -124,11 +151,12 @@ func New(deps Deps) *gin.Engine {
 
 	api := r.Group("/api")
 	{
-		api.GET("/captcha", captchaH.Generate)
-		api.POST("/register", authH.Register)
-		api.POST("/register/email", authH.RegisterByEmail)
-		api.POST("/auth/send-code", authH.SendCode)
-		api.POST("/login", authH.Login)
+		// 认证类接口按 IP 限流（进程内兜底；验证码、邮箱验证码另有业务级限流/次数限制）
+		api.GET("/captcha", middleware.NewRateLimiter(60, time.Minute).Middleware(), captchaH.Generate)
+		api.POST("/register", middleware.NewRateLimiter(20, time.Minute).Middleware(), authH.Register)
+		api.POST("/register/email", middleware.NewRateLimiter(20, time.Minute).Middleware(), authH.RegisterByEmail)
+		api.POST("/auth/send-code", middleware.NewRateLimiter(10, time.Minute).Middleware(), authH.SendCode)
+		api.POST("/login", middleware.NewRateLimiter(30, time.Minute).Middleware(), authH.Login)
 
 		authed := api.Group("")
 		authed.Use(middleware.Auth(deps.JWTIssuer, sessionRepo, userRepo))
@@ -141,7 +169,8 @@ func New(deps Deps) *gin.Engine {
 			authed.PUT("/profile/avatar", userH.UploadAvatar)
 			authed.GET("/profile/avatars", userH.ListAvatars)
 			authed.PUT("/profile/avatars/:id", userH.UseAvatar)
-			authed.PUT("/password", userH.ChangePassword)
+			// 修改密码涉及原密码校验，按 IP 限流防在线暴力破解
+			authed.PUT("/password", middleware.NewRateLimiter(10, time.Minute).Middleware(), userH.ChangePassword)
 
 			// 在线状态查询（任何登录用户均可查）
 			authed.GET("/users/:id/online", userH.Online)
@@ -243,8 +272,8 @@ func New(deps Deps) *gin.Engine {
 	// 确保上传目录存在
 	avatarDir := filepath.Join(deps.UploadDir, "avatars")
 	_ = os.MkdirAll(avatarDir, 0755)
-	// 静态文件服务：映射 /uploads/ 到本地 uploads 目录
-	r.Static("/uploads", deps.UploadDir)
+	// 静态文件服务：映射 /uploads/ 到本地 uploads 目录（禁止目录列表，避免枚举头像/文件）
+	r.StaticFS("/uploads", gin.Dir(deps.UploadDir, false))
 
 	// 生产环境由同一个进程服务构建后的 SPA（开发时 web.dir 找不到则跳过）
 	webui.Register(r, deps.WebDir, deps.Logger)

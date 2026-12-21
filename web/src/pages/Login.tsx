@@ -8,8 +8,10 @@ import AuthShell from '../components/layout/AuthShell'
 import Icon from '../components/common/Icon'
 import { authApi } from '../api/auth'
 import { useAuthStore } from '../stores/authStore'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 
 export default function Login() {
+  useDocumentTitle('登录')
   const navigate = useNavigate()
   const location = useLocation()
   const login = useAuthStore((s) => s.login)
@@ -29,9 +31,23 @@ export default function Login() {
     return Object.keys(e).length === 0
   }
 
+  function setField(key: 'username' | 'password', value: string) {
+    setForm((f) => ({ ...f, [key]: value }))
+    if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }))
+  }
+
+  function focusFirstInvalid() {
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>('.auth-form [aria-invalid="true"]')?.focus()
+    }, 0)
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    if (!validate()) return
+    if (!validate()) {
+      focusFirstInvalid()
+      return
+    }
     setLoading(true)
     try {
       const res = await authApi.login({
@@ -67,7 +83,7 @@ export default function Login() {
           placeholder="请输入用户名"
           autoComplete="username"
           value={form.username}
-          onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
+          onChange={(e) => setField('username', e.target.value)}
           error={errors.username}
         />
         <Input
@@ -76,13 +92,16 @@ export default function Login() {
           placeholder="请输入密码"
           autoComplete="current-password"
           value={form.password}
-          onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+          onChange={(e) => setField('password', e.target.value)}
           error={errors.password}
         />
         <Captcha
           key={captchaKey}
           captchaCode={captchaCode}
-          onCodeChange={setCaptchaCode}
+          onCodeChange={(code) => {
+            setCaptchaCode(code)
+            if (errors.captcha) setErrors((e) => ({ ...e, captcha: undefined }))
+          }}
           onCaptchaChange={({ captchaId }) => setCaptchaId(captchaId)}
           error={errors.captcha}
         />

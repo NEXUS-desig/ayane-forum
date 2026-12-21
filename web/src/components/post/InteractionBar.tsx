@@ -82,12 +82,14 @@ export default function InteractionBar({ post, onChange }: Props) {
   }
 
   return (
-    <div className="flex items-center gap-2 flex-wrap">
+    <div className="post-interactions flex items-center gap-2 flex-wrap">
       <button
         onClick={toggleLike}
         disabled={busy}
+        aria-busy={busy || undefined}
+        aria-label={`${post.liked ? '取消点赞' : '点赞'}，当前 ${post.like_count} 个赞`}
         className={clsx(
-          'flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
+          'flex min-h-10 items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
           post.liked
             ? 'border-[var(--color-danger)]/45 bg-[var(--color-danger-soft)] text-[var(--color-danger)]'
             : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-hover)]',
@@ -105,8 +107,9 @@ export default function InteractionBar({ post, onChange }: Props) {
       <button
         onClick={toggleFav}
         disabled={busy}
+        aria-label={`${post.favorited ? '取消收藏' : '收藏'}，当前 ${post.favorite_count} 人收藏`}
         className={clsx(
-          'flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
+          'flex min-h-10 items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
           post.favorited
             ? 'border-[var(--color-accent)]/45 bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
             : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-hover)]',
@@ -120,8 +123,9 @@ export default function InteractionBar({ post, onChange }: Props) {
       <button
         onClick={toggleSub}
         disabled={busy}
+        aria-label={post.subscribed ? '取消订阅本帖子' : '订阅本帖子，有新回复时通知我'}
         className={clsx(
-          'flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
+          'flex min-h-10 items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-[13px] font-semibold border transition-all disabled:opacity-50',
           post.subscribed
             ? 'border-[var(--color-primary)]/45 bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
             : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-hover)]',

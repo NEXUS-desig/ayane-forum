@@ -131,8 +131,10 @@ func (r *subscriptionRepository) GetSubscribers(ctx context.Context, postID uint
 // 软删除条件到 post_subscriptions 表（该表无 deleted_at 字段）导致 SQL 错误。
 func (r *subscriptionRepository) ListSubscribedPosts(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error) {
 	var total int64
-	if err := r.db.WithContext(ctx).Model(&model.PostSubscription{}).
-		Where("user_id = ?", userID).Count(&total).Error; err != nil {
+	// 总数与列表口径一致：排除已软删除的帖子
+	if err := r.db.WithContext(ctx).Table("post_subscriptions").
+		Joins("JOIN posts ON posts.id = post_subscriptions.post_id AND posts.deleted_at IS NULL").
+		Where("post_subscriptions.user_id = ?", userID).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var list []*model.Post

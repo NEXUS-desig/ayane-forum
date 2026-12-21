@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/viper"
@@ -106,6 +107,13 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Backup.Keep <= 0 {
 		cfg.Backup.Keep = 28
+	}
+	// 关键安全配置必须显式提供，避免用空密钥签发 JWT 或用空账号初始化管理员
+	if strings.TrimSpace(cfg.JWT.Secret) == "" {
+		return nil, fmt.Errorf("jwt.secret 不能为空")
+	}
+	if cfg.Admin.Username == "" || cfg.Admin.Password == "" {
+		return nil, fmt.Errorf("admin.username 与 admin.password 不能为空")
 	}
 	return &cfg, nil
 }

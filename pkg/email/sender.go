@@ -32,6 +32,18 @@ func (s *Sender) Send(to []string, subject, body string) error {
 	if s.cfg.Host == "" {
 		return fmt.Errorf("smtp host 未配置")
 	}
+	if len(to) == 0 {
+		return fmt.Errorf("收件人为空")
+	}
+	// 防邮件头注入
+	if strings.ContainsAny(s.cfg.From, "\r\n") || strings.ContainsAny(subject, "\r\n") {
+		return fmt.Errorf("邮件头包含非法字符")
+	}
+	for _, addr := range to {
+		if addr == "" || strings.ContainsAny(addr, "\r\n") {
+			return fmt.Errorf("收件人地址非法")
+		}
+	}
 	addr := fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port)
 	auth := smtp.PlainAuth("", s.cfg.Username, s.cfg.Password, s.cfg.Host)
 

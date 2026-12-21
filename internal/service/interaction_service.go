@@ -81,7 +81,15 @@ func (s *interactionService) attachPostListMeta(ctx context.Context, list []*mod
 	if len(list) == 0 {
 		return
 	}
+	// 一次拉取全部版块，避免按帖逐条查询（N+1）
 	catCache := make(map[uint64]*model.Category)
+	if s.catRepo != nil {
+		if cats, err := s.catRepo.List(ctx); err == nil {
+			for _, c := range cats {
+				catCache[c.ID] = c
+			}
+		}
+	}
 	uidSet := make(map[uint64]struct{})
 	for _, p := range list {
 		if s.userRepo != nil && p.UserID != 0 {
@@ -90,14 +98,7 @@ func (s *interactionService) attachPostListMeta(ctx context.Context, list []*mod
 		if p.Category != nil {
 			continue
 		}
-		cat, ok := catCache[p.CategoryID]
-		if !ok {
-			if c, err := s.catRepo.GetByID(ctx, p.CategoryID); err == nil {
-				cat = c
-			}
-			catCache[p.CategoryID] = cat
-		}
-		if cat != nil {
+		if cat, ok := catCache[p.CategoryID]; ok && cat != nil {
 			p.Category = cat
 		}
 	}

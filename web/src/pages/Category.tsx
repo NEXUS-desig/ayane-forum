@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { categoryApi } from '../api/category'
 import type { Category, Post } from '../types'
 import PostCard from '../components/post/PostCard'
-import Loading from '../components/common/Loading'
 import Empty from '../components/common/Empty'
+import ErrorState from '../components/common/ErrorState'
+import { PostListSkeleton } from '../components/common/Skeleton'
 import Pagination from '../components/common/Pagination'
 import Icon from '../components/common/Icon'
 import { useAuthStore } from '../stores/authStore'
 import { useCategoryStore } from '../stores/categoryStore'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatCount } from '../utils/format'
 
 const PAGE_SIZE = 20
@@ -21,27 +23,74 @@ export default function CategoryPage() {
   const [posts, setPosts] = useState<Post[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
+  const [postsError, setPostsError] = useState(false)
+  const postsReqRef = useRef(0)
+  const categoryReqRef = useRef(0)
 
   const catId = Number(id)
   const idx = categories.findIndex((c) => c.id === catId)
+  useDocumentTitle(category?.name || categories.find((c) => c.id === catId)?.name || '版块')
+
+  // 切换版块时回到第一页，避免沿用上一个版块的分页。
+  useEffect(() => {
+    setPage(1)
+  }, [catId])
 
   useEffect(() => {
     if (!isAuthed || !catId) return
+    const req = ++categoryReqRef.current
     setCategory(null)
-    categoryApi.get(catId).then((res) => setCategory(res.data)).catch(() => setCategory(null))
+    categoryApi
+      .get(catId)
+      .then((res) => {
+        if (req === categoryReqRef.current) setCategory(res.data)
+      })
+      .catch(() => {
+        if (req === categoryReqRef.current) setCategory(null)
+      })
   }, [isAuthed, catId])
 
+  async function loadPosts(targetPage = page) {
+    const req = ++postsReqRef.current
+    setPosts(null)
+    setPostsError(false)
+    try {
+      const res = await categoryApi.posts(catId, targetPage, PAGE_SIZE)
+      if (req !== postsReqRef.current) return
+      setPosts(res.data.list || [])
+      setTotal(res.data.total)
+    } catch {
+      if (req !== postsReqRef.current) return
+      setPosts([])
+      setPostsError(true)
+    }
+  }
+
   useEffect(() => {
     if (!isAuthed || !catId) return
-    setPosts(null)
-    categoryApi
-      .posts(catId, page, PAGE_SIZE)
-      .then((res) => {
-        setPosts(res.data.list || [])
-        setTotal(res.data.total)
-      })
-      .catch(() => setPosts([]))
+    loadPosts(page)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthed, catId, page])
+
+  function changePage(next: number) {
+    setPage(next)
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.setTimeout(() => {
+      document.getElementById('category-threads')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    }, 0)
+  }
+
+  if (!catId) {
+    return (
+      <div className="panel mx-auto max-w-2xl">
+        <ErrorState
+          title="版块不存在"
+          description="链接中的版块编号无效，请从首页重新进入。"
+          action={<Link to="/" className="btn-outline !text-xs">返回首页</Link>}
+        />
+      </div>
+    )
+  }
 
   if (!isAuthed) {
     return (
@@ -94,7 +143,7 @@ export default function CategoryPage() {
         </div>
       </section>
 
-      <div>
+      <div id="category-threads" className="scroll-mt-20">
         <div className="section-head">
           <div>
             <div className="eyebrow mb-1.5">// THREADS</div>
@@ -102,10 +151,18 @@ export default function CategoryPage() {
           </div>
           <span className="eyebrow-muted">{formatCount(total)} TOTAL</span>
         </div>
-        <div className="panel overflow-hidden">
-          {posts === null ? (
-            <Loading label="加载帖子" />
-          ) : posts.length === 0 ? (
+        {posts === null ? (
+          <PostListSkeleton rows={6} />
+        ) : postsError ? (
+          <div className="panel">
+            <ErrorState
+              title="帖子加载失败"
+              description="版块内容暂时没有响应，请稍后重试。"
+              onRetry={() => loadPosts()}
+            />
+          </div>
+        ) : posts.length === 0 ? (
+          <div className="panel">
             <Empty
               title="该版块暂无帖子"
               description="成为第一个发帖的人"
@@ -115,15 +172,15 @@ export default function CategoryPage() {
                 </Link>
               }
             />
-          ) : (
-            <>
-              {posts.map((p, i) => (
-                <PostCard key={p.id} post={p} index={(page - 1) * PAGE_SIZE + i} />
-              ))}
-              <Pagination page={page} total={total} size={PAGE_SIZE} onChange={setPage} />
-            </>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="panel overflow-hidden">
+            {posts.map((p, i) => (
+              <PostCard key={p.id} post={p} index={(page - 1) * PAGE_SIZE + i} />
+            ))}
+            <Pagination page={page} total={total} size={PAGE_SIZE} onChange={changePage} />
+          </div>
+        )}
       </div>
     </div>
   )

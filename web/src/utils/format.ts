@@ -1,19 +1,52 @@
-import { format, formatDistanceToNow } from 'date-fns'
+import { format, isSameYear } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
+
+function toDate(iso: string): Date | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? null : d
+}
 
 // 完整时间：2026-07-01 14:30
 export function formatTime(iso: string): string {
-  return format(new Date(iso), 'yyyy-MM-dd HH:mm')
+  const d = toDate(iso)
+  return d ? format(d, 'yyyy-MM-dd HH:mm') : '—'
 }
 
-// 相对时间：3 小时前
+// 论坛相对时间：刚刚 / 12 分钟前 / 3 小时前 / 昨天 14:30 / 7 天内 / 日期
 export function formatRelative(iso: string): string {
-  return formatDistanceToNow(new Date(iso), { addSuffix: true, locale: zhCN })
+  const d = toDate(iso)
+  if (!d) return '—'
+  const diff = Date.now() - d.getTime()
+  if (diff < 45_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.max(1, Math.floor(diff / 60_000))} 分钟前`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
+  if (diff < 172_800_000) return `昨天 ${format(d, 'HH:mm')}`
+  if (diff < 604_800_000) return `${Math.floor(diff / 86_400_000)} 天前`
+  return isSameYear(d, new Date()) ? format(d, 'MM 月 dd 日', { locale: zhCN }) : format(d, 'yyyy-MM-dd')
 }
 
-// 数字缩写：1.2k / 3.4w
+// 聊天日期分隔：今天 / 昨天 / 12 月 20 日 / 2025 年 12 月 20 日
+export function formatDayLabel(iso: string): string {
+  const d = toDate(iso)
+  if (!d) return '—'
+  const today = new Date()
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const diffDays = Math.round((start - dayStart) / 86_400_000)
+  if (diffDays === 0) return '今天'
+  if (diffDays === 1) return '昨天'
+  return isSameYear(d, today) ? format(d, 'M 月 d 日', { locale: zhCN }) : format(d, 'yyyy 年 M 月 d 日', { locale: zhCN })
+}
+
+// 数字缩写：1.2k / 3.4w；去掉没有意义的 .0
 export function formatCount(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0'
   if (n < 1000) return String(n)
-  if (n < 10000) return (n / 1000).toFixed(1) + 'k'
-  return (n / 10000).toFixed(1) + 'w'
+  if (n < 10000) {
+    const v = (n / 1000).toFixed(1).replace(/\.0$/, '')
+    return v + 'k'
+  }
+  const v = (n / 10000).toFixed(1).replace(/\.0$/, '')
+  return v + 'w'
 }

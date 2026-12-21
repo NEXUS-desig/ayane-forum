@@ -4,11 +4,14 @@ import { userApi, type UserAvatar } from '../api/user'
 import { interactionApi } from '../api/interaction'
 import type { Post } from '../types'
 import { useAuthStore } from '../stores/authStore'
-import Loading from '../components/common/Loading'
+import Input from '../components/common/Input'
 import Empty from '../components/common/Empty'
+import ErrorState from '../components/common/ErrorState'
+import { PostListSkeleton } from '../components/common/Skeleton'
 import Pagination from '../components/common/Pagination'
 import Avatar from '../components/common/Avatar'
 import Icon from '../components/common/Icon'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatTime } from '../utils/format'
 import { useLocation, useNavigate } from 'react-router-dom'
 import PostCard from '../components/post/PostCard'
@@ -23,6 +26,7 @@ export default function Profile() {
   const setUser = useAuthStore((s) => s.setUser)
   const location = useLocation()
   const navigate = useNavigate()
+  useDocumentTitle('个人中心')
   const initialTab: Tab = location.pathname.endsWith('/favorites')
     ? 'favorites'
     : location.pathname.endsWith('/subscriptions')
@@ -50,10 +54,20 @@ export default function Profile() {
   const [posts, setPosts] = useState<Post[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
+  const [postsError, setPostsError] = useState(false)
+  const [postsReload, setPostsReload] = useState(0)
 
   // 收藏 / 订阅
   const [favorites, setFavorites] = useState<Post[] | null>(null)
+  const [favoritesTotal, setFavoritesTotal] = useState(0)
+  const [favoritesPage, setFavoritesPage] = useState(1)
+  const [favoritesError, setFavoritesError] = useState(false)
+  const [favoritesReload, setFavoritesReload] = useState(0)
   const [subscriptions, setSubscriptions] = useState<Post[] | null>(null)
+  const [subscriptionsTotal, setSubscriptionsTotal] = useState(0)
+  const [subscriptionsPage, setSubscriptionsPage] = useState(1)
+  const [subscriptionsError, setSubscriptionsError] = useState(false)
+  const [subscriptionsReload, setSubscriptionsReload] = useState(0)
 
   // 拉取当前资料回填
   useEffect(() => {
@@ -91,42 +105,106 @@ export default function Profile() {
   // 拉取帖子
   useEffect(() => {
     if (tab !== 'posts') return
+    let cancelled = false
     setPosts(null)
+    setPostsError(false)
     userApi
       .myPosts({ page, size: 10 })
       .then((res) => {
-        setPosts(res.data.list)
+        if (cancelled) return
+        setPosts(res.data.list || [])
         setTotal(res.data.total)
       })
-      .catch(() => setPosts([]))
-  }, [tab, page])
+      .catch(() => {
+        if (cancelled) return
+        setPosts([])
+        setPostsError(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [tab, page, postsReload])
 
   // 路径变化时同步页签（/profile/favorites、/profile/subscriptions）
   useEffect(() => {
     if (location.pathname.endsWith('/favorites')) setTab('favorites')
     else if (location.pathname.endsWith('/subscriptions')) setTab('subscriptions')
+    else setTab('profile')
   }, [location.pathname])
 
-  // 收藏 / 订阅列表按需加载
+  // 收藏列表
   useEffect(() => {
-    if (tab === 'favorites' && favorites === null) {
-      interactionApi
-        .listFavorites(1, 20)
-        .then((res) => setFavorites(res.data.list || []))
-        .catch(() => setFavorites([]))
+    if (tab !== 'favorites') return
+    let cancelled = false
+    setFavorites(null)
+    setFavoritesError(false)
+    interactionApi
+      .listFavorites(favoritesPage, 20)
+      .then((res) => {
+        if (cancelled) return
+        setFavorites(res.data.list || [])
+        setFavoritesTotal(res.data.total)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setFavorites([])
+        setFavoritesError(true)
+      })
+    return () => {
+      cancelled = true
     }
-    if (tab === 'subscriptions' && subscriptions === null) {
-      interactionApi
-        .listSubscribedPosts(1, 20)
-        .then((res) => setSubscriptions(res.data.list || []))
-        .catch(() => setSubscriptions([]))
+  }, [tab, favoritesPage, favoritesReload])
+
+  // 订阅列表
+  useEffect(() => {
+    if (tab !== 'subscriptions') return
+    let cancelled = false
+    setSubscriptions(null)
+    setSubscriptionsError(false)
+    interactionApi
+      .listSubscribedPosts(subscriptionsPage, 20)
+      .then((res) => {
+        if (cancelled) return
+        setSubscriptions(res.data.list || [])
+        setSubscriptionsTotal(res.data.total)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setSubscriptions([])
+        setSubscriptionsError(true)
+      })
+    return () => {
+      cancelled = true
     }
-  }, [tab, favorites, subscriptions])
+  }, [tab, subscriptionsPage, subscriptionsReload])
 
   function switchTab(next: Tab) {
     setTab(next)
+    setPage(1)
+    setFavoritesPage(1)
+    setSubscriptionsPage(1)
     const path = next === 'favorites' ? '/profile/favorites' : next === 'subscriptions' ? '/profile/subscriptions' : '/profile'
     if (location.pathname !== path) navigate(path)
+  }
+
+  function handleTabKey(e: React.KeyboardEvent, index: number) {
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End']
+    if (!keys.includes(e.key)) return
+    e.preventDefault()
+    let next = index
+    if (e.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
+    if (e.key === 'ArrowRight') next = (index + 1) % tabs.length
+    if (e.key === 'Home') next = 0
+    if (e.key === 'End') next = tabs.length - 1
+    switchTab(tabs[next].key)
+    document.getElementById(`profile-tab-${tabs[next].key}`)?.focus()
+  }
+
+  function scrollToList(id: string) {
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    }, 0)
   }
 
   async function handleSaveProfile() {
@@ -330,13 +408,23 @@ export default function Profile() {
       </section>
 
       {/* 页签 */}
-      <div className="flex items-center gap-1.5 border-b border-[var(--color-border)] overflow-x-auto">
-        {tabs.map((t) => (
+      <div
+        role="tablist"
+        aria-label="个人中心内容"
+        className="flex items-center gap-1.5 border-b border-[var(--color-border)] overflow-x-auto"
+      >
+        {tabs.map((t, i) => (
           <button
             key={t.key}
+            id={`profile-tab-${t.key}`}
+            role="tab"
+            aria-selected={tab === t.key}
+            aria-controls={`profile-panel-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
             onClick={() => switchTab(t.key)}
+            onKeyDown={(e) => handleTabKey(e, i)}
             className={clsx(
-              'relative px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors',
+              'relative px-3.5 py-2.5 text-sm font-medium whitespace-nowrap transition-colors sm:px-4',
               tab === t.key
                 ? 'text-[var(--color-primary)]'
                 : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]',
@@ -344,7 +432,7 @@ export default function Profile() {
           >
             {t.label}
             {typeof t.count === 'number' && t.count > 0 && (
-              <span className="ml-1.5 font-mono text-[11px] opacity-70">{t.count}</span>
+              <span className="ml-1.5 hidden font-mono text-[11px] opacity-70 sm:inline">{t.count}</span>
             )}
             {tab === t.key && (
               <span className="absolute left-3 right-3 -bottom-px h-[2px] rounded-full bg-[var(--color-primary)]" />
@@ -355,29 +443,33 @@ export default function Profile() {
 
       {/* 个人资料 */}
       {tab === 'profile' && (
-        <div className="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
+        <div
+          id="profile-panel-profile"
+          role="tabpanel"
+          aria-labelledby="profile-tab-profile"
+          className="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start"
+        >
           <div className="panel p-5 sm:p-6 space-y-4">
             <div>
               <div className="eyebrow mb-1">// PROFILE</div>
               <h2 className="section-title">基本资料</h2>
             </div>
-            <div>
-              <label className="label">昵称</label>
-              <input
-                type="text"
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-                maxLength={50}
-                className="input-base w-full"
-                placeholder="展示给其他玩家的名字"
-              />
-            </div>
+            <Input
+              label="昵称"
+              type="text"
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              maxLength={50}
+              placeholder="展示给其他玩家的名字"
+              autoComplete="nickname"
+            />
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="label !mb-0">个性签名</label>
+                <label className="label !mb-0" htmlFor="profile-signature">个性签名</label>
                 <span className="font-mono text-[11px] text-[var(--color-text-muted)]">{signature.length} / 200</span>
               </div>
               <textarea
+                id="profile-signature"
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
                 maxLength={200}
@@ -387,7 +479,7 @@ export default function Profile() {
               />
             </div>
             <div className="flex justify-end">
-              <button onClick={handleSaveProfile} disabled={savingProfile} className="btn-primary">
+              <button onClick={handleSaveProfile} disabled={savingProfile} className="btn-primary" aria-busy={savingProfile || undefined}>
                 <Icon name="check" className="w-4 h-4" />
                 {savingProfile ? '保存中...' : '保存资料'}
               </button>
@@ -416,11 +508,13 @@ export default function Profile() {
                           ? 'border-[var(--color-primary)]'
                           : 'border-transparent hover:border-[var(--color-border-strong)]',
                       )}
-                      title="点击切换"
+                      title={user?.avatar === item.avatar ? '当前头像' : '切换为此头像'}
+                      aria-label={user?.avatar === item.avatar ? '当前头像' : '切换为此历史头像'}
+                      aria-pressed={user?.avatar === item.avatar}
                     >
                       <img src={item.avatar} alt="" className="w-full h-full object-cover" />
                       {usingAvatar === item.id && (
-                        <span className="absolute inset-0 bg-black/50 grid place-items-center text-[10px] text-white">
+                        <span className="absolute inset-0 bg-black/50 grid place-items-center text-[10px] text-white" aria-hidden>
                           …
                         </span>
                       )}
@@ -436,28 +530,22 @@ export default function Profile() {
                 <div className="eyebrow mb-1">// SECURITY</div>
                 <h2 className="section-title">修改密码</h2>
               </div>
-              <div>
-                <label className="label">当前密码</label>
-                <input
-                  type="password"
-                  value={oldPwd}
-                  onChange={(e) => setOldPwd(e.target.value)}
-                  autoComplete="current-password"
-                  className="input-base w-full"
-                  placeholder="输入当前密码"
-                />
-              </div>
-              <div>
-                <label className="label">新密码</label>
-                <input
-                  type="password"
-                  value={newPwd}
-                  onChange={(e) => setNewPwd(e.target.value)}
-                  autoComplete="new-password"
-                  className="input-base w-full"
-                  placeholder="至少 6 个字符"
-                />
-              </div>
+              <Input
+                label="当前密码"
+                type="password"
+                value={oldPwd}
+                onChange={(e) => setOldPwd(e.target.value)}
+                autoComplete="current-password"
+                placeholder="输入当前密码"
+              />
+              <Input
+                label="新密码"
+                type="password"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+                autoComplete="new-password"
+                placeholder="至少 6 个字符"
+              />
               <button onClick={handleChangePwd} disabled={changingPwd} className="btn-outline w-full !py-2.5">
                 <Icon name="lock" className="w-4 h-4" />
                 {changingPwd ? '提交中...' : '更新密码'}
@@ -469,45 +557,98 @@ export default function Profile() {
 
       {/* 我的帖子 */}
       {tab === 'posts' && (
-        <div className="panel overflow-hidden">
+        <div
+          id="profile-panel-posts"
+          role="tabpanel"
+          aria-labelledby="profile-tab-posts"
+          className="scroll-mt-20"
+        >
           {posts === null ? (
-            <Loading label="加载帖子" />
+            <PostListSkeleton rows={4} />
+          ) : postsError ? (
+            <div className="panel">
+              <ErrorState title="帖子加载失败" onRetry={() => setPostsReload((n) => n + 1)} />
+            </div>
           ) : posts.length === 0 ? (
-            <Empty title="还没有发过帖子" description="去发布第一篇帖子吧" />
+            <div className="panel">
+              <Empty title="还没有发过帖子" description="去发布第一篇帖子吧" />
+            </div>
           ) : (
-            <>
+            <div className="panel overflow-hidden">
               {posts.map((p) => (
                 <PostCard key={p.id} post={p} showCategory />
               ))}
-              <Pagination page={page} total={total} size={10} onChange={setPage} />
-            </>
+              <Pagination
+                page={page}
+                total={total}
+                size={10}
+                onChange={(next) => {
+                  setPage(next)
+                  scrollToList('profile-panel-posts')
+                }}
+              />
+            </div>
           )}
         </div>
       )}
 
       {/* 我的收藏 */}
       {tab === 'favorites' && (
-        <div className="panel overflow-hidden">
-          {favorites === null ? (
-            <Loading label="加载收藏" />
-          ) : favorites.length === 0 ? (
-            <Empty title="暂无收藏" description="在帖子页点击收藏，方便以后回看" />
-          ) : (
-            favorites.map((p) => <PostCard key={p.id} post={p} showCategory />)
-          )}
+        <div id="profile-panel-favorites" role="tabpanel" aria-labelledby="profile-tab-favorites">
+          <div className="panel overflow-hidden">
+            {favorites === null ? (
+              <PostListSkeleton rows={3} />
+            ) : favoritesError ? (
+              <ErrorState title="收藏加载失败" onRetry={() => setFavoritesReload((n) => n + 1)} />
+            ) : favorites.length === 0 ? (
+              <Empty title="暂无收藏" description="在帖子页点击收藏，方便以后回看" />
+            ) : (
+              <>
+                {favorites.map((p) => (
+                  <PostCard key={p.id} post={p} showCategory />
+                ))}
+                <Pagination
+                  page={favoritesPage}
+                  total={favoritesTotal}
+                  size={20}
+                  onChange={(next) => {
+                    setFavoritesPage(next)
+                    scrollToList('profile-panel-favorites')
+                  }}
+                />
+              </>
+            )}
+          </div>
         </div>
       )}
 
       {/* 我的订阅 */}
       {tab === 'subscriptions' && (
-        <div className="panel overflow-hidden">
-          {subscriptions === null ? (
-            <Loading label="加载订阅" />
-          ) : subscriptions.length === 0 ? (
-            <Empty title="暂无订阅" description="订阅感兴趣的帖子，有新回复时不会错过" />
-          ) : (
-            subscriptions.map((p) => <PostCard key={p.id} post={p} showCategory />)
-          )}
+        <div id="profile-panel-subscriptions" role="tabpanel" aria-labelledby="profile-tab-subscriptions">
+          <div className="panel overflow-hidden">
+            {subscriptions === null ? (
+              <PostListSkeleton rows={3} />
+            ) : subscriptionsError ? (
+              <ErrorState title="订阅加载失败" onRetry={() => setSubscriptionsReload((n) => n + 1)} />
+            ) : subscriptions.length === 0 ? (
+              <Empty title="暂无订阅" description="订阅感兴趣的帖子，有新回复时不会错过" />
+            ) : (
+              <>
+                {subscriptions.map((p) => (
+                  <PostCard key={p.id} post={p} showCategory />
+                ))}
+                <Pagination
+                  page={subscriptionsPage}
+                  total={subscriptionsTotal}
+                  size={20}
+                  onChange={(next) => {
+                    setSubscriptionsPage(next)
+                    scrollToList('profile-panel-subscriptions')
+                  }}
+                />
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

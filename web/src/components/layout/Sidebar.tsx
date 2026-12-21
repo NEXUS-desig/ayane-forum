@@ -35,28 +35,32 @@ export default function Sidebar() {
     <aside className="hidden lg:block shrink-0 w-[244px] border-r border-[var(--color-border)] bg-[var(--color-bg-surface)]">
       <div className="sticky top-16 h-[calc(100dvh-4rem)] overflow-y-auto flex flex-col p-3.5">
         <div className="eyebrow-muted px-2.5 pt-2 pb-2">// 导航</div>
-        <nav className="space-y-0.5">
+        <nav className="space-y-0.5" aria-label="主导航">
           {navItems.map((item) => (
             <Link
               key={item.to}
               to={item.to}
+              aria-current={isActive(item.to) ? 'page' : undefined}
               className={clsx('nav-item', isActive(item.to) && 'is-active')}
             >
               <Icon name={item.icon} className="w-[17px] h-[17px]" />
               <span className="flex-1">{item.label}</span>
               {!!item.badge && item.badge > 0 && (
-                <span className="badge-count">{item.badge > 99 ? '99+' : item.badge}</span>
+                <span className="badge-count" aria-label={`${item.badge} 条未读`}>
+                  {item.badge > 99 ? '99+' : item.badge}
+                </span>
               )}
             </Link>
           ))}
         </nav>
 
-        <div className="mt-6 eyebrow-muted px-2.5 pb-2">// 版块</div>
-        <div className="space-y-0.5">
+        <div className="mt-6 eyebrow-muted px-2.5 pb-2" aria-hidden>// 版块</div>
+        <nav className="space-y-0.5" aria-label="版块导航">
           {categories.map((cat, i) => (
             <Link
               key={cat.id}
               to={`/category/${cat.id}`}
+              aria-current={location.pathname === `/category/${cat.id}` ? 'page' : undefined}
               className={clsx('cat-item', location.pathname === `/category/${cat.id}` && 'is-active')}
               title={cat.description || cat.name}
             >
@@ -65,7 +69,7 @@ export default function Sidebar() {
               <span className="mono text-[10px] text-[var(--color-text-muted)]">{cat.post_count}</span>
             </Link>
           ))}
-        </div>
+        </nav>
 
         <div className="mt-auto pt-5">
           <Link to="/post/new" className="btn-primary w-full !py-2.5">
@@ -74,7 +78,7 @@ export default function Sidebar() {
           </Link>
           <div className="mt-3 px-1 flex items-center justify-between eyebrow-muted">
             <span>AYANE FORUM</span>
-            <span className="flex items-center gap-1.5 text-[var(--color-accent-online)]">
+            <span className="flex items-center gap-1.5 text-[var(--color-accent-online)]" aria-hidden>
               <span className="dot" />
               ONLINE
             </span>

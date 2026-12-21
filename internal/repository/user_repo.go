@@ -124,7 +124,7 @@ func (r *userRepository) IncrementCount(ctx context.Context, tx *gorm.DB, id uin
 		db = tx
 	}
 	return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
-		UpdateColumn(field, gorm.Expr(field+" + ?", delta)).Error
+		UpdateColumn(field, gorm.Expr("CASE WHEN "+field+" + ? < 0 THEN 0 ELSE "+field+" + ? END", delta, delta)).Error
 }
 
 // CreateAvatar 写入一条历史头像记录（如果该 URL 已存在则跳过）

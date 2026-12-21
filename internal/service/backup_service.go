@@ -141,7 +141,15 @@ func (s *BackupService) RunBackup(ctx context.Context) (BackupFile, error) {
 	if err := os.MkdirAll(s.dir, 0o750); err != nil {
 		return BackupFile{}, err
 	}
-	name := "forum-" + time.Now().Format("20060102-150405") + ".sql.gz"
+	ts := time.Now().Format("20060102-150405")
+	name := "forum-" + ts + ".sql.gz"
+	// 同一秒内多次备份时避免覆盖（Windows 上 Rename 到已存在目标会失败）
+	for i := 2; ; i++ {
+		if _, err := os.Stat(filepath.Join(s.dir, name)); os.IsNotExist(err) {
+			break
+		}
+		name = fmt.Sprintf("forum-%s-%d.sql.gz", ts, i)
+	}
 	finalPath := filepath.Join(s.dir, name)
 	tmpPath := filepath.Join(s.dir, "."+name+".tmp")
 
@@ -206,6 +214,14 @@ func (s *BackupService) Path(name string) (string, error) {
 	if name == "" || name != filepath.Base(name) ||
 		!strings.HasPrefix(name, "forum-") || !strings.HasSuffix(name, ".sql.gz") {
 		return "", fmt.Errorf("非法备份文件名")
+	}
+	// 仅允许安全字符，防止响应头注入或平台特殊文件名
+	for _, r := range name {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.'
+		if !ok {
+			return "", fmt.Errorf("非法备份文件名")
+		}
 	}
 	full := filepath.Join(s.dir, name)
 	info, err := os.Stat(full)

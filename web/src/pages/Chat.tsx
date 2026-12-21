@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react'
 import toast from 'react-hot-toast'
 import { conversationApi, groupApi } from '../api/chat'
 import { useAuthStore } from '../stores/authStore'
@@ -7,9 +7,14 @@ import { usePolling } from '../hooks/usePolling'
 import type { Conversation, Message, ChatGroup, GroupMessage, User } from '../types'
 import Loading from '../components/common/Loading'
 import Empty from '../components/common/Empty'
+import ErrorState from '../components/common/ErrorState'
+import { MessageListSkeleton } from '../components/common/Skeleton'
+import Modal from '../components/common/Modal'
+import Input from '../components/common/Input'
 import Avatar from '../components/common/Avatar'
 import Icon from '../components/common/Icon'
-import { formatRelative } from '../utils/format'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import { formatRelative, formatDayLabel } from '../utils/format'
 import clsx from 'clsx'
 
 type SideTab = 'dm' | 'group'
@@ -20,19 +25,32 @@ function canRecall(created_at: string): boolean {
 }
 
 export default function Chat() {
+  useDocumentTitle('消息')
   const user = useAuthStore((s) => s.user)
   const [sideTab, setSideTab] = useState<SideTab>('dm')
 
   // 私信
   const [convs, setConvs] = useState<Conversation[] | null>(null)
+  const [convsError, setConvsError] = useState(false)
   const [activeConv, setActiveConv] = useState<Conversation | null>(null)
   const [dmMessages, setDmMessages] = useState<Message[]>([])
   const [dmOtherOnline, setDmOtherOnline] = useState(false)
 
   // 群聊
   const [groups, setGroups] = useState<ChatGroup[] | null>(null)
+  const [groupsError, setGroupsError] = useState(false)
   const [activeGroup, setActiveGroup] = useState<ChatGroup | null>(null)
   const [groupMessages, setGroupMessages] = useState<GroupMessage[]>([])
+
+  // 消息线程加载 / 错误
+  const [threadLoading, setThreadLoading] = useState(false)
+  const [threadError, setThreadError] = useState(false)
+  const stickToBottomRef = useRef(true)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const dmReqRef = useRef(0)
+  const groupReqRef = useRef(0)
+  const activeConvIdRef = useRef<number | null>(null)
+  const activeGroupIdRef = useRef<number | null>(null)
 
   // 输入
   const [input, setInput] = useState('')
@@ -56,9 +74,27 @@ export default function Chat() {
       .then((res) => {
         const list = res.data?.list || []
         setConvs(list)
-        setActiveConv((cur) => (cur ? list.find((c) => c.id === cur.id) || cur : cur))
+        setConvsError(false)
+        // 只在未读 / 对方资料实际变化时替换当前会话对象，避免轮询打断消息滚动与请求。
+        setActiveConv((cur) => {
+          if (!cur) return cur
+          const found = list.find((c) => c.id === cur.id)
+          if (!found) return cur
+          if (
+            found.unread_count === cur.unread_count &&
+            found.other_user?.nickname === cur.other_user?.nickname &&
+            found.other_user?.avatar === cur.other_user?.avatar
+          ) {
+            return cur
+          }
+          return found
+        })
       })
-      .catch(() => setConvs([]))
+      .catch(() => {
+        // 刷新失败时保留上一次列表，避免轮询短暂失败把会话整块清空。
+        setConvs((prev) => prev ?? [])
+        setConvsError(true)
+      })
   }, [])
 
   // 拉群列表
@@ -68,9 +104,26 @@ export default function Chat() {
       .then((res) => {
         const list = res.data?.list || []
         setGroups(list)
-        setActiveGroup((cur) => (cur ? list.find((g) => g.id === cur.id) || cur : cur))
+        setGroupsError(false)
+        setActiveGroup((cur) => {
+          if (!cur) return cur
+          const found = list.find((g) => g.id === cur.id)
+          if (!found) return cur
+          if (
+            found.name === cur.name &&
+            found.announcement === cur.announcement &&
+            found.member_count === cur.member_count &&
+            found.owner_id === cur.owner_id
+          ) {
+            return cur
+          }
+          return found
+        })
       })
-      .catch(() => setGroups([]))
+      .catch(() => {
+        setGroups((prev) => prev ?? [])
+        setGroupsError(true)
+      })
   }, [])
 
   useEffect(() => {
@@ -87,37 +140,51 @@ export default function Chat() {
   // 拉私信消息
   const loadDmMessages = useCallback(async () => {
     if (!activeConv) return
+    const conv = activeConv
+    const req = ++dmReqRef.current
     try {
-      const res = await conversationApi.listMessages(activeConv.id)
+      const res = await conversationApi.listMessages(conv.id)
+      if (req !== dmReqRef.current || activeConvIdRef.current !== conv.id) return
       setDmMessages(res.data?.list || [])
+      setThreadError(false)
       // 标记已读：仅当本地仍记录未读时触发，并立即清零避免轮询重复扣减
-      if ((activeConv.unread_count || 0) > 0) {
-        const count = activeConv.unread_count || 0
-        conversationApi.markRead(activeConv.id).catch(() => {})
+      if ((conv.unread_count || 0) > 0) {
+        const count = conv.unread_count || 0
+        conversationApi.markRead(conv.id).catch(() => {})
         useNotifyStore.getState().decrement('messageUnread', count)
-        setActiveConv((cur) => (cur && cur.id === activeConv.id ? { ...cur, unread_count: 0 } : cur))
-        setConvs((list) => (list ? list.map((c) => (c.id === activeConv.id ? { ...c, unread_count: 0 } : c)) : list))
+        setActiveConv((cur) => (cur && cur.id === conv.id ? { ...cur, unread_count: 0 } : cur))
+        setConvs((list) => (list ? list.map((c) => (c.id === conv.id ? { ...c, unread_count: 0 } : c)) : list))
       }
       // 在线状态
-      if (activeConv.other_user) {
+      if (conv.other_user) {
         conversationApi
-          .isOnline(activeConv.other_user.id)
-          .then((r) => setDmOtherOnline(!!r.data.online))
+          .isOnline(conv.other_user.id)
+          .then((r) => {
+            if (activeConvIdRef.current === conv.id) setDmOtherOnline(!!r.data.online)
+          })
           .catch(() => {})
       }
     } catch {
-      /* 静默 */
+      if (req === dmReqRef.current) setThreadError(true)
+    } finally {
+      if (req === dmReqRef.current) setThreadLoading(false)
     }
   }, [activeConv])
 
   // 拉群消息
   const loadGroupMessages = useCallback(async () => {
     if (!activeGroup) return
+    const group = activeGroup
+    const req = ++groupReqRef.current
     try {
-      const res = await groupApi.listMessages(activeGroup.id)
+      const res = await groupApi.listMessages(group.id)
+      if (req !== groupReqRef.current || activeGroupIdRef.current !== group.id) return
       setGroupMessages(res.data?.list || [])
+      setThreadError(false)
     } catch {
-      /* 静默 */
+      if (req === groupReqRef.current) setThreadError(true)
+    } finally {
+      if (req === groupReqRef.current) setThreadLoading(false)
     }
   }, [activeGroup])
 
@@ -133,34 +200,72 @@ export default function Chat() {
   }, [sideTab, activeConv, activeGroup, loadDmMessages, loadGroupMessages])
   usePolling(pollActiveMessages, 10000, !!(activeConv || activeGroup))
 
-  // 新消息滚动到底部
+  // 新消息滚动：只在用户本来就在底部附近时跟随，不打断向上翻阅历史。
   useEffect(() => {
-    if (msgBoxRef.current) {
-      msgBoxRef.current.scrollTop = msgBoxRef.current.scrollHeight
-    }
-  }, [dmMessages, groupMessages])
+    const box = msgBoxRef.current
+    if (!box || !stickToBottomRef.current) return
+    box.scrollTop = box.scrollHeight
+  }, [dmMessages, groupMessages, activeConv?.id, activeGroup?.id, threadLoading])
+
+  function handleThreadScroll() {
+    const box = msgBoxRef.current
+    if (!box) return
+    stickToBottomRef.current = box.scrollHeight - box.scrollTop - box.clientHeight < 96
+  }
 
   // 切换 tab 清空选中
   function switchTab(t: SideTab) {
     if (t === sideTab) return
+    activeConvIdRef.current = null
+    activeGroupIdRef.current = null
+    dmReqRef.current++
+    groupReqRef.current++
     setSideTab(t)
     setInput('')
+    setActiveConv(null)
+    setActiveGroup(null)
+    setThreadError(false)
+    setThreadLoading(false)
   }
 
   // 选中会话
   function selectConv(c: Conversation) {
+    activeConvIdRef.current = c.id
+    activeGroupIdRef.current = null
+    dmReqRef.current++
+    groupReqRef.current++
+    stickToBottomRef.current = true
+    setThreadLoading(true)
+    setThreadError(false)
     setActiveConv(c)
     setActiveGroup(null)
     setDmMessages([])
+    setInput('')
+    if (inputRef.current) inputRef.current.style.height = 'auto'
   }
   function selectGroup(g: ChatGroup) {
+    activeGroupIdRef.current = g.id
+    activeConvIdRef.current = null
+    dmReqRef.current++
+    groupReqRef.current++
+    stickToBottomRef.current = true
+    setThreadLoading(true)
+    setThreadError(false)
     setActiveGroup(g)
     setActiveConv(null)
     setGroupMessages([])
+    setInput('')
+    if (inputRef.current) inputRef.current.style.height = 'auto'
   }
   function closeActive() {
+    activeConvIdRef.current = null
+    activeGroupIdRef.current = null
+    dmReqRef.current++
+    groupReqRef.current++
     setActiveConv(null)
     setActiveGroup(null)
+    setThreadError(false)
+    setThreadLoading(false)
   }
 
   // 发送
@@ -170,14 +275,22 @@ export default function Chat() {
     setSending(true)
     try {
       if (sideTab === 'dm' && activeConv) {
-        const res = await conversationApi.sendMessage(activeConv.id, content)
+        const convId = activeConv.id
+        const res = await conversationApi.sendMessage(convId, content)
+        if (activeConvIdRef.current !== convId) return
+        stickToBottomRef.current = true
         setDmMessages((m) => [...m, res.data])
         setInput('')
+        if (inputRef.current) inputRef.current.style.height = 'auto'
         loadConvs()
       } else if (sideTab === 'group' && activeGroup) {
-        const res = await groupApi.sendMessage(activeGroup.id, content)
+        const groupId = activeGroup.id
+        const res = await groupApi.sendMessage(groupId, content)
+        if (activeGroupIdRef.current !== groupId) return
+        stickToBottomRef.current = true
         setGroupMessages((m) => [...m, { ...res.data, sender: res.data.sender || user || undefined }])
         setInput('')
+        if (inputRef.current) inputRef.current.style.height = 'auto'
         loadGroups()
       }
     } catch {
@@ -189,6 +302,7 @@ export default function Chat() {
 
   // 撤回消息
   async function handleRecall(msgId: number) {
+    if (!confirm('撤回这条消息？对方将看到「消息已撤回」。')) return
     try {
       if (sideTab === 'dm' && activeConv) {
         await conversationApi.recallMessage(msgId)
@@ -254,6 +368,63 @@ export default function Chat() {
   const dmUnreadTotal = (convs || []).reduce((s, c) => s + (c.unread_count || 0), 0)
   const groupUnreadTotal = (groups || []).reduce((s, g) => s + (g.unread_count || 0), 0)
 
+  // 统一私信 / 群聊消息形状，并明确每条消息的发送者。
+  // 之前的私信气泡把当前用户塞给了所有消息，导致对方头像显示成自己。
+  type RenderMessage = {
+    id: number
+    sender_id: number
+    content: string
+    created_at: string
+    recalled_at?: string | null
+    mine: boolean
+    sender?: User | null
+    senderName?: string
+  }
+  const threadMessages: RenderMessage[] =
+    sideTab === 'dm'
+      ? dmMessages.map((m) => {
+          const mine = !!user && m.sender_id === user.id
+          return {
+            id: m.id,
+            sender_id: m.sender_id,
+            content: m.content,
+            created_at: m.created_at,
+            recalled_at: m.recalled_at,
+            mine,
+            sender: mine ? user : activeConv?.other_user,
+          }
+        })
+      : groupMessages.map((m) => {
+          const mine = !!user && m.sender_id === user.id
+          return {
+            id: m.id,
+            sender_id: m.sender_id,
+            content: m.content,
+            created_at: m.created_at,
+            recalled_at: m.recalled_at,
+            mine,
+            sender: mine ? user : m.sender,
+            senderName: mine ? undefined : m.sender?.nickname || m.sender?.username || `用户${m.sender_id}`,
+          }
+        })
+
+  function sameDay(a: string, b: string) {
+    const da = new Date(a)
+    const db = new Date(b)
+    return (
+      da.getFullYear() === db.getFullYear() &&
+      da.getMonth() === db.getMonth() &&
+      da.getDate() === db.getDate()
+    )
+  }
+
+  function retryThread() {
+    setThreadLoading(true)
+    setThreadError(false)
+    if (sideTab === 'dm') loadDmMessages()
+    else loadGroupMessages()
+  }
+
   return (
     <div className="page-enter">
       <div className="flex items-end justify-between gap-4 mb-4">
@@ -263,7 +434,7 @@ export default function Chat() {
         </div>
         <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
           <span className="dot text-[var(--color-accent-online)]" />
-          在线状态每 30 秒更新
+          在线状态自动更新
         </div>
       </div>
 
@@ -278,6 +449,7 @@ export default function Chat() {
               <button
                 key={key}
                 onClick={() => switchTab(key)}
+                aria-pressed={sideTab === key}
                 className={clsx(
                   'relative flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[13px] font-semibold rounded-t-[8px] transition-colors',
                   sideTab === key
@@ -286,7 +458,11 @@ export default function Chat() {
                 )}
               >
                 {label}
-                {unread > 0 && <span className="badge-count">{unread > 99 ? '99+' : unread}</span>}
+                {unread > 0 && (
+                  <span className="badge-count" aria-label={`${unread} 条未读`}>
+                    {unread > 99 ? '99+' : unread}
+                  </span>
+                )}
                 {sideTab === key && (
                   <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-[var(--color-primary)]" />
                 )}
@@ -312,6 +488,8 @@ export default function Chat() {
             {sideTab === 'dm' ? (
               convs === null ? (
                 <Loading label="加载会话" />
+              ) : convsError && convs.length === 0 ? (
+                <ErrorState compact title="会话加载失败" onRetry={loadConvs} />
               ) : convs.length === 0 ? (
                 <Empty title="暂无会话" description="点击上方按钮发起私信" />
               ) : (
@@ -322,6 +500,7 @@ export default function Chat() {
                     <button
                       key={c.id}
                       onClick={() => selectConv(c)}
+                      aria-current={active ? 'true' : undefined}
                       className={clsx('chat-conv', active && 'is-active')}
                     >
                       <Avatar user={other} size={40} />
@@ -339,7 +518,7 @@ export default function Chat() {
                             {c.last_message || '暂无消息'}
                           </span>
                           {(c.unread_count || 0) > 0 && (
-                            <span className="badge-count shrink-0">
+                            <span className="badge-count shrink-0" aria-label={`${c.unread_count} 条未读`}>
                               {c.unread_count! > 99 ? '99+' : c.unread_count}
                             </span>
                           )}
@@ -351,6 +530,8 @@ export default function Chat() {
               )
             ) : groups === null ? (
               <Loading label="加载群聊" />
+            ) : groupsError && groups.length === 0 ? (
+              <ErrorState compact title="群聊加载失败" onRetry={loadGroups} />
             ) : groups.length === 0 ? (
               <Empty title="还没有群聊" description="点击上方按钮创建群聊" />
             ) : (
@@ -360,6 +541,7 @@ export default function Chat() {
                   <button
                     key={g.id}
                     onClick={() => selectGroup(g)}
+                    aria-current={active ? 'true' : undefined}
                     className={clsx('chat-conv', active && 'is-active')}
                   >
                     <span
@@ -406,7 +588,7 @@ export default function Chat() {
               {/* 顶栏 */}
               <div className="h-14 shrink-0 border-b border-[var(--color-border)] flex items-center justify-between px-3 sm:px-4 gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <button onClick={closeActive} className="icon-btn md:hidden !w-8 !h-8" aria-label="返回列表">
+                  <button onClick={closeActive} className="icon-btn shrink-0 md:hidden" aria-label="返回会话列表">
                     <Icon name="arrow-left" className="w-4 h-4" />
                   </button>
                   {activeConv ? (
@@ -447,9 +629,9 @@ export default function Chat() {
                   ) : null}
                 </div>
                 {activeGroup && (
-                  <button onClick={() => setShowGroupAdmin(true)} className="btn-outline !py-1.5 !px-3 !text-xs">
+                  <button onClick={() => setShowGroupAdmin(true)} className="btn-outline !py-1.5 !px-3 !text-xs" aria-label="打开群管理">
                     <Icon name="users" className="w-3.5 h-3.5" />
-                    群管理
+                    <span className="hidden sm:inline">群管理</span>
                   </button>
                 )}
               </div>
@@ -462,65 +644,109 @@ export default function Chat() {
               )}
 
               {/* 消息列表 */}
-              <div ref={msgBoxRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-[var(--color-bg-base)]/40">
-                {(sideTab === 'dm' ? dmMessages : groupMessages).length === 0 ? (
-                  <div className="h-full flex items-center justify-center">
+              <div
+                ref={msgBoxRef}
+                onScroll={handleThreadScroll}
+                role="log"
+                aria-live="polite"
+                aria-relevant="additions"
+                aria-label="消息记录"
+                className="flex-1 overflow-y-auto p-4 sm:p-5 bg-[var(--color-bg-base)]/40"
+              >
+                {threadError && threadMessages.length > 0 && (
+                  <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger-soft)] px-3 py-2 text-xs text-[var(--color-danger)]" role="alert">
+                    消息同步失败，当前显示的是上次内容。
+                    <button onClick={retryThread} className="shrink-0 font-semibold underline underline-offset-2">重试</button>
+                  </div>
+                )}
+                {threadLoading && threadMessages.length === 0 ? (
+                  <MessageListSkeleton />
+                ) : threadError && threadMessages.length === 0 ? (
+                  <ErrorState
+                    compact
+                    title="消息加载失败"
+                    description="会话暂时无法同步。"
+                    onRetry={retryThread}
+                  />
+                ) : threadMessages.length === 0 ? (
+                  <div className="flex h-full items-center justify-center">
                     <p className="text-center text-sm text-[var(--color-text-muted)]">暂无消息，发个招呼吧</p>
                   </div>
-                ) : sideTab === 'dm' ? (
-                  dmMessages.map((m) => (
-                    <MessageBubble
-                      key={m.id}
-                      content={m.content}
-                      time={m.created_at}
-                      mine={!!user && m.sender_id === user.id}
-                      sender={user}
-                      recalled={!!m.recalled_at}
-                      canRecall={!!user && m.sender_id === user.id && !m.recalled_at && canRecall(m.created_at)}
-                      onRecall={() => handleRecall(m.id)}
-                    />
-                  ))
                 ) : (
-                  groupMessages.map((m) => (
-                    <MessageBubble
-                      key={m.id}
-                      content={m.content}
-                      time={m.created_at}
-                      mine={!!user && m.sender_id === user.id}
-                      sender={m.sender}
-                      senderName={m.sender?.nickname || m.sender?.username || `用户${m.sender_id}`}
-                      recalled={!!m.recalled_at}
-                      canRecall={!!user && m.sender_id === user.id && !m.recalled_at && canRecall(m.created_at)}
-                      onRecall={() => handleRecall(m.id)}
-                    />
-                  ))
+                  threadMessages.map((m, i) => {
+                    const prev = threadMessages[i - 1]
+                    const showDay = !prev || !sameDay(prev.created_at, m.created_at)
+                    const grouped =
+                      !!prev &&
+                      !showDay &&
+                      prev.sender_id === m.sender_id &&
+                      new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() < 5 * 60 * 1000
+                    return (
+                      <Fragment key={m.id}>
+                        {showDay && (
+                          <div className="my-4 flex items-center gap-3" aria-label={formatDayLabel(m.created_at)}>
+                            <span className="h-px flex-1 bg-[var(--color-border)]" />
+                            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--color-text-muted)]">
+                              {formatDayLabel(m.created_at)}
+                            </span>
+                            <span className="h-px flex-1 bg-[var(--color-border)]" />
+                          </div>
+                        )}
+                        <MessageBubble
+                          content={m.content}
+                          time={m.created_at}
+                          mine={m.mine}
+                          sender={m.sender}
+                          senderName={m.senderName}
+                          grouped={grouped}
+                          recalled={!!m.recalled_at}
+                          canRecall={m.mine && !m.recalled_at && canRecall(m.created_at)}
+                          onRecall={() => handleRecall(m.id)}
+                        />
+                      </Fragment>
+                    )
+                  })
                 )}
               </div>
 
               {/* 输入框 */}
-              <div className="shrink-0 border-t border-[var(--color-border)] p-3 flex gap-2 items-center">
-                <input
+              <div className="shrink-0 border-t border-[var(--color-border)] p-3 flex gap-2 items-end">
+                <textarea
+                  ref={inputRef}
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onChange={(e) => {
+                    setInput(e.target.value)
+                    const el = e.currentTarget
+                    el.style.height = 'auto'
+                    el.style.height = Math.min(el.scrollHeight, 120) + 'px'
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault()
                       handleSend()
                     }
                   }}
-                  placeholder="输入消息，回车发送…"
+                  rows={1}
+                  placeholder="输入消息…"
                   maxLength={2000}
-                  className="input-base flex-1"
+                  aria-label="消息内容"
+                  className="input-base flex-1 resize-none !min-h-[44px] !max-h-[120px] !py-2.5 leading-relaxed"
                 />
                 <button
                   onClick={handleSend}
                   disabled={sending || !input.trim()}
-                  className="btn-primary !px-4 !py-2.5 shrink-0"
-                  aria-label="发送"
+                  aria-busy={sending || undefined}
+                  className="btn-primary !h-11 !px-4 shrink-0"
+                  aria-label="发送消息"
                 >
-                  <Icon name="send" className="w-4 h-4" />
-                  <span className="hidden sm:inline">发送</span>
+                  {sending ? (
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                  ) : (
+                    <Icon name="send" className="w-4 h-4" />
+                  )}
+                  <span className="hidden sm:inline">{sending ? '发送中' : '发送'}</span>
                 </button>
+                <span className="sr-only">按 Enter 发送，Shift 加 Enter 换行</span>
               </div>
             </>
           )}
@@ -529,17 +755,17 @@ export default function Chat() {
 
       {/* 发起私信弹层 */}
       {showNewDm && (
-        <Modal title="发起私信" onClose={() => setShowNewDm(false)}>
-          <p className="text-xs text-[var(--color-text-muted)] mb-2">输入对方用户 ID（数字）</p>
-          <input
+        <Modal title="发起私信" onClose={() => setShowNewDm(false)} width="sm">
+          <Input
+            label="用户 ID"
+            hint="输入对方的数字 ID，自动创建会话"
             value={newDmUserId}
-            onChange={(e) => setNewDmUserId(e.target.value)}
-            className="input-base w-full"
-            placeholder="用户 ID"
+            onChange={(e) => setNewDmUserId(e.target.value.replace(/\D/g, ''))}
+            placeholder="例如 1024"
             inputMode="numeric"
             autoFocus
           />
-          <div className="flex justify-end gap-2 mt-4">
+          <div className="mt-5 flex justify-end gap-2">
             <button onClick={() => setShowNewDm(false)} className="btn-ghost text-sm">取消</button>
             <button onClick={handleStartDm} className="btn-primary text-sm">开始聊天</button>
           </div>
@@ -550,27 +776,21 @@ export default function Chat() {
       {showNewGroup && (
         <Modal title="创建群聊" onClose={() => setShowNewGroup(false)}>
           <div className="space-y-3.5">
-            <div>
-              <label className="label">群名称</label>
-              <input
-                value={newGroupName}
-                onChange={(e) => setNewGroupName(e.target.value)}
-                className="input-base w-full"
-                placeholder="给群起个名字"
-                maxLength={50}
-                autoFocus
-              />
-            </div>
-            <div>
-              <label className="label">群描述（可选）</label>
-              <input
-                value={newGroupDesc}
-                onChange={(e) => setNewGroupDesc(e.target.value)}
-                className="input-base w-full"
-                placeholder="这个群聊些什么？"
-                maxLength={200}
-              />
-            </div>
+            <Input
+              label="群名称"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              placeholder="给群起个名字"
+              maxLength={50}
+              autoFocus
+            />
+            <Input
+              label="群描述（可选）"
+              value={newGroupDesc}
+              onChange={(e) => setNewGroupDesc(e.target.value)}
+              placeholder="这个群聊些什么？"
+              maxLength={200}
+            />
           </div>
           <div className="flex justify-end gap-2 mt-5">
             <button onClick={() => setShowNewGroup(false)} className="btn-ghost text-sm">取消</button>
@@ -602,6 +822,7 @@ function MessageBubble({
   mine,
   sender,
   senderName,
+  grouped,
   recalled,
   canRecall,
   onRecall,
@@ -611,15 +832,26 @@ function MessageBubble({
   mine: boolean
   sender?: User | null
   senderName?: string
+  grouped?: boolean
   recalled: boolean
   canRecall: boolean
   onRecall: () => void
 }) {
   return (
-    <div className={clsx('group flex gap-2.5', mine ? 'flex-row-reverse' : 'flex-row')}>
-      <Avatar user={sender} size={32} className="mt-0.5" />
+    <div
+      className={clsx(
+        'group flex gap-2.5',
+        mine ? 'flex-row-reverse' : 'flex-row',
+        grouped ? 'mt-1.5' : 'mt-4',
+      )}
+    >
+      {grouped ? (
+        <span className="w-8 shrink-0" aria-hidden />
+      ) : (
+        <Avatar user={sender} size={32} className="mt-0.5" />
+      )}
       <div className={clsx('flex flex-col max-w-[78%] sm:max-w-[70%]', mine ? 'items-end' : 'items-start')}>
-        {senderName && !mine && (
+        {senderName && !mine && !grouped && (
           <span className="text-[11px] text-[var(--color-text-muted)] mb-1 px-1">{senderName}</span>
         )}
         <div className="flex items-center gap-1.5 max-w-full">
@@ -628,6 +860,7 @@ function MessageBubble({
               onClick={onRecall}
               className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] px-1 shrink-0"
               title="撤回"
+              aria-label="撤回这条消息"
             >
               撤回
             </button>
@@ -645,32 +878,11 @@ function MessageBubble({
             {recalled ? '消息已撤回' : content}
           </div>
         </div>
-        <span className="text-[10.5px] text-[var(--color-text-muted)] mt-1 px-1">{formatRelative(time)}</span>
-      </div>
-    </div>
-  )
-}
-
-// 通用弹层
-function Modal({
-  title,
-  children,
-  onClose,
-}: {
-  title: string
-  children: React.ReactNode
-  onClose: () => void
-}) {
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-bold text-[var(--color-text-primary)]">{title}</h3>
-          <button onClick={onClose} className="icon-btn !w-8 !h-8" aria-label="关闭">
-            <Icon name="x" className="w-4 h-4" />
-          </button>
-        </div>
-        {children}
+        {!grouped && (
+          <time dateTime={time} className="mt-1 px-1 text-[10.5px] text-[var(--color-text-muted)]">
+            {formatRelative(time)}
+          </time>
+        )}
       </div>
     </div>
   )
@@ -746,7 +958,7 @@ function GroupAdminModal({
   }
 
   return (
-    <Modal title={`群管理 · ${group.name}`} onClose={onClose}>
+    <Modal title={`群管理 · ${group.name}`} onClose={onClose} width="lg">
       <div className="space-y-4">
         <div className="soft-panel p-3.5 text-[13px] text-[var(--color-text-secondary)] space-y-1">
           <p>
@@ -757,11 +969,12 @@ function GroupAdminModal({
 
         {isOwner && (
           <div>
-            <label className="label">添加成员（输入用户 ID）</label>
+            <label className="label" htmlFor="group-add-member">添加成员（输入用户 ID）</label>
             <div className="flex gap-2">
               <input
+                id="group-add-member"
                 value={addUserId}
-                onChange={(e) => setAddUserId(e.target.value)}
+                onChange={(e) => setAddUserId(e.target.value.replace(/\D/g, ''))}
                 className="input-base flex-1"
                 placeholder="用户 ID"
                 inputMode="numeric"
@@ -798,6 +1011,7 @@ function GroupAdminModal({
                     <button
                       onClick={() => handleKick(m.id)}
                       className="btn-danger !py-1 !px-2 !text-[11px]"
+                      aria-label={`将 ${m.nickname || m.username} 移出群聊`}
                     >
                       移除
                     </button>

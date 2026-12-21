@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { useUiStore } from '../../stores/uiStore'
 import Icon from '../common/Icon'
 
@@ -21,16 +22,23 @@ export default function AuthShell({ children }: { children: ReactNode }) {
         </div>
         <div className="auth-meta">
           <span>SIGNAL · ONLINE</span>
-          <span>VER 1.8 / 2026</span>
+          <span>VER 2.0 / 2026</span>
         </div>
       </aside>
       <main className="auth-panel relative">
+        <Link to="/" className="auth-mobile-brand" aria-label="返回绫音交流论坛首页">
+          <span className="brand-mark" aria-hidden>绫</span>
+          <span>
+            <strong>绫音交流论坛</strong>
+            <small>AYANE FORUM</small>
+          </span>
+        </Link>
         <button
           type="button"
           onClick={toggleTheme}
           className="icon-btn absolute top-5 right-5"
-          title={theme === 'dark' ? '切换到浅色' : '切换到深色'}
-          aria-label="切换主题"
+          title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+          aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
         >
           <Icon name={theme === 'dark' ? 'sun' : 'moon'} className="w-[18px] h-[18px]" />
         </button>

@@ -82,6 +82,16 @@ func Auth(issuer *auth.JWTIssuer, sessionRepo repository.SessionRepository, user
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": apperr.ErrUnauthorized.Code, "msg": "登录已失效，请重新登录"})
 				return
 			}
+			// 令牌版本校验：修改密码后版本号递增，此前签发的 token 立即失效
+			ver, err := sessionRepo.TokenVersion(c.Request.Context(), claims.UserID)
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"code": apperr.ErrInternal.Code, "msg": apperr.ErrInternal.Msg})
+				return
+			}
+			if claims.TokenVersion < ver {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": apperr.ErrUnauthorized.Code, "msg": "登录已失效，请重新登录"})
+				return
+			}
 		}
 
 		userID, role := claims.UserID, claims.Role
@@ -121,7 +131,8 @@ func RequireRole(minRole int8) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": apperr.ErrUnauthorized.Code, "msg": apperr.ErrUnauthorized.Msg})
 			return
 		}
-		if role.(int8) < minRole {
+		r, ok := role.(int8)
+		if !ok || r < minRole {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": apperr.ErrForbidden.Code, "msg": apperr.ErrForbidden.Msg})
 			return
 		}

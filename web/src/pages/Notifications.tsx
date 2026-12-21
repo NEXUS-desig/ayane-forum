@@ -4,11 +4,13 @@ import toast from 'react-hot-toast'
 import { notificationApi } from '../api/notification'
 import { useNotifyStore } from '../stores/notifyStore'
 import type { Notification } from '../types'
-import Loading from '../components/common/Loading'
 import Empty from '../components/common/Empty'
+import ErrorState from '../components/common/ErrorState'
+import { NotificationSkeleton } from '../components/common/Skeleton'
 import Pagination from '../components/common/Pagination'
 import Avatar from '../components/common/Avatar'
 import Icon, { type IconName } from '../components/common/Icon'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatRelative } from '../utils/format'
 
 const PAGE_SIZE = 20
@@ -26,33 +28,54 @@ export default function Notifications() {
   const [list, setList] = useState<Notification[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
+  const [error, setError] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
   const [markingAll, setMarkingAll] = useState(false)
+  const [markingIds, setMarkingIds] = useState<Set<number>>(new Set())
   const setUnread = useNotifyStore((s) => s.setUnread)
   const decrement = useNotifyStore((s) => s.decrement)
+  useDocumentTitle(total > 0 ? `未读通知（${total}）` : '通知')
 
   const load = useCallback(() => {
+    let cancelled = false
+    setList(null)
+    setError(false)
     notificationApi
       .listUnread(page, PAGE_SIZE)
       .then((res) => {
+        if (cancelled) return
         setList(res.data.list || [])
         setTotal(res.data.total)
         setUnread('unreadCount', res.data.total || 0)
       })
-      .catch(() => setList([]))
+      .catch(() => {
+        if (cancelled) return
+        setList([])
+        setError(true)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [page, setUnread])
 
-  useEffect(() => {
-    load()
-  }, [load])
+  useEffect(() => load(), [load, reloadKey])
 
   async function handleMarkRead(n: Notification) {
+    setMarkingIds((ids) => new Set(ids).add(n.id))
     try {
       await notificationApi.markRead(n.id)
       setList((l) => (l ? l.filter((x) => x.id !== n.id) : l))
       setTotal((t) => Math.max(0, t - 1))
       decrement('unreadCount', 1)
+      if (list && list.length === 1 && page > 1) setPage(page - 1)
     } catch {
       toast.error('标记失败')
+    } finally {
+      setMarkingIds((ids) => {
+        const next = new Set(ids)
+        next.delete(n.id)
+        return next
+      })
     }
   }
 
@@ -71,6 +94,14 @@ export default function Notifications() {
     }
   }
 
+  function changePage(next: number) {
+    setPage(next)
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.setTimeout(() => {
+      document.getElementById('notification-list')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    }, 0)
+  }
+
   // 跳转目标
   function targetLink(n: Notification): string | null {
     if (!n.target_type || !n.target_id) return null
@@ -85,17 +116,24 @@ export default function Notifications() {
         <div>
           <div className="eyebrow mb-2">// INBOX</div>
           <h1 className="page-title flex items-center gap-3">
-            通知
+            未读通知
             {total > 0 && (
-              <span className="font-mono text-sm font-semibold px-2 py-0.5 rounded-md bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
+              <span className="rounded-md bg-[var(--color-primary-soft)] px-2 py-0.5 font-mono text-sm font-semibold text-[var(--color-primary)]">
                 {total}
               </span>
             )}
           </h1>
-          <p className="mt-1.5 text-sm text-[var(--color-text-secondary)]">有人回复、点赞或收藏时，会出现在这里。</p>
+          <p className="mt-1.5 text-sm text-[var(--color-text-secondary)]">
+            只显示尚未读的通知。打开或标为已读后，它会从这里移除。
+          </p>
         </div>
         {list && list.length > 0 && (
-          <button onClick={handleMarkAllRead} disabled={markingAll} className="btn-outline !py-2 !px-3.5 !text-xs">
+          <button
+            onClick={handleMarkAllRead}
+            disabled={markingAll}
+            aria-busy={markingAll || undefined}
+            className="btn-outline !py-2 !px-3.5 !text-xs"
+          >
             <Icon name="check" className="w-3.5 h-3.5" />
             {markingAll ? '处理中...' : '全部标为已读'}
           </button>
@@ -103,71 +141,108 @@ export default function Notifications() {
       </div>
 
       {list === null ? (
+        <NotificationSkeleton rows={5} />
+      ) : error ? (
         <div className="panel">
-          <Loading label="加载通知" />
+          <ErrorState
+            title="通知加载失败"
+            description="收件箱暂时无法同步，请稍后再试。"
+            onRetry={() => setReloadKey((n) => n + 1)}
+          />
         </div>
       ) : list.length === 0 ? (
         <div className="panel">
-          <Empty title="暂无未读通知" description="这里很干净，去逛逛帖子吧" />
+          <Empty
+            title="没有未读通知"
+            description="这里很干净，去逛逛帖子吧"
+            action={<Link to="/" className="btn-outline !text-xs">回到首页</Link>}
+          />
         </div>
       ) : (
-        <div className="panel overflow-hidden">
+        <div className="panel overflow-hidden scroll-mt-20" id="notification-list">
           {list.map((n) => {
             const meta = NOTIF_TYPE_META[n.type] || NOTIF_TYPE_META[5]
             const link = targetLink(n)
             const actorName = n.actor?.nickname || n.actor?.username
+            const marking = markingIds.has(n.id)
+            const body = (
+              <>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="tag" style={{ color: meta.color }}>{meta.label}</span>
+                  <span className="h-1 w-1 rounded-full bg-[var(--color-primary)]" aria-hidden />
+                  <span className="text-[11px] text-[var(--color-text-muted)]">{formatRelative(n.created_at)}</span>
+                  <span className="sr-only">未读通知</span>
+                </div>
+                <p className="mt-1.5 break-words text-sm leading-relaxed text-[var(--color-text-primary)] group-hover:text-[var(--color-primary)] transition-colors">
+                  {n.content || `${actorName || '系统'} 触发了一条${meta.label}通知`}
+                </p>
+              </>
+            )
             return (
               <div
                 key={n.id}
-                className="flex items-start gap-3.5 px-4 sm:px-5 py-4 border-b border-[var(--color-border)] last:border-b-0 hover:bg-[var(--color-bg-hover)] transition-colors"
+                className="group flex items-start gap-3 border-b border-[var(--color-border)] px-4 py-4 transition-colors last:border-b-0 hover:bg-[var(--color-bg-hover)] sm:gap-3.5 sm:px-5"
               >
-                <span
-                  className="relative shrink-0 w-10 h-10 rounded-[11px] grid place-items-center"
-                  style={{ backgroundColor: `color-mix(in srgb, ${meta.color} 14%, transparent)`, color: meta.color }}
-                >
-                  <Icon name={meta.icon} className="w-[18px] h-[18px]" />
+                <span className="relative shrink-0">
+                  {n.actor ? (
+                    <Avatar user={n.actor} size={40} />
+                  ) : (
+                    <span
+                      className="grid h-10 w-10 place-items-center rounded-[11px]"
+                      style={{ backgroundColor: `color-mix(in srgb, ${meta.color} 14%, transparent)`, color: meta.color }}
+                    >
+                      <Icon name={meta.icon} className="h-[18px] w-[18px]" />
+                    </span>
+                  )}
+                  <span
+                    className="absolute -bottom-1 -right-1 grid h-[19px] w-[19px] place-items-center rounded-full border-2 border-[var(--color-bg-surface)]"
+                    style={{ backgroundColor: `color-mix(in srgb, ${meta.color} 20%, var(--color-bg-surface))`, color: meta.color }}
+                    aria-hidden
+                  >
+                    <Icon name={meta.icon} className="h-[9px] w-[9px]" strokeWidth={2} />
+                  </span>
                 </span>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="tag" style={{ color: meta.color }}>{meta.label}</span>
-                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-primary)]" />
-                    <span className="text-[11px] text-[var(--color-text-muted)]">{formatRelative(n.created_at)}</span>
-                  </div>
-                  <p className="mt-1.5 text-sm text-[var(--color-text-primary)] break-words leading-relaxed">
-                    {n.content || (
-                      <>
-                        {actorName || '系统'} 触发了一条{meta.label}通知
-                      </>
-                    )}
-                  </p>
-                  {n.actor && (
-                    <div className="mt-2 flex items-center gap-2">
-                      <Avatar user={n.actor} size={22} />
-                      <span className="text-xs text-[var(--color-text-secondary)]">
-                        {actorName}
-                      </span>
-                    </div>
+
+                <div className="min-w-0 flex-1">
+                  {link ? (
+                    <Link to={link} onClick={() => handleMarkRead(n)} className="block rounded-sm">
+                      {body}
+                    </Link>
+                  ) : (
+                    <div>{body}</div>
                   )}
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
+
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    onClick={() => handleMarkRead(n)}
+                    disabled={marking}
+                    className="icon-btn"
+                    title="标为已读"
+                    aria-label={`将来自 ${actorName || '系统'} 的通知标为已读`}
+                  >
+                    {marking ? (
+                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                    ) : (
+                      <Icon name="check" className="h-4 w-4" />
+                    )}
+                  </button>
                   {link && (
                     <Link
                       to={link}
                       onClick={() => handleMarkRead(n)}
-                      className="btn-soft !py-1.5 !px-3 !text-xs"
+                      className="icon-btn hidden sm:inline-flex"
+                      aria-label="打开通知"
+                      tabIndex={-1}
                     >
-                      查看
-                      <Icon name="arrow-up-right" className="w-3 h-3" />
+                      <Icon name="chevron-right" className="h-4 w-4" />
                     </Link>
                   )}
-                  <button onClick={() => handleMarkRead(n)} className="btn-ghost !py-1.5 !px-2.5 !text-xs" title="标为已读">
-                    已读
-                  </button>
                 </div>
               </div>
             )
           })}
-          <Pagination page={page} total={total} size={PAGE_SIZE} onChange={setPage} />
+          <Pagination page={page} total={total} size={PAGE_SIZE} onChange={changePage} />
         </div>
       )}
     </div>

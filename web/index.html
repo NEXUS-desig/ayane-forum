@@ -10,12 +10,20 @@
       content="绫音交流论坛 — 面向玩家的交流社区，讨论版本、分享攻略、约上队友。"
     />
     <title>绫音交流论坛</title>
+    <style>
+      html, body { background: #070d18; }
+      html.light, html.light body { background: #eef4fb; }
+    </style>
     <script>
       // 提前同步主题，避免首屏闪烁
       ;(function () {
         try {
           var t = localStorage.getItem('forum-theme')
-          if (t === 'light') document.documentElement.classList.add('light')
+          if (t === 'light') {
+            document.documentElement.classList.add('light')
+            var meta = document.querySelector('meta[name="theme-color"]')
+            if (meta) meta.setAttribute('content', '#eef4fb')
+          }
         } catch (e) {}
       })()
     </script>

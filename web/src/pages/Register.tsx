@@ -7,8 +7,10 @@ import Captcha from '../components/common/Captcha'
 import AuthShell from '../components/layout/AuthShell'
 import Icon from '../components/common/Icon'
 import { authApi } from '../api/auth'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 
 export default function Register() {
+  useDocumentTitle('注册')
   const navigate = useNavigate()
   const [form, setForm] = useState({
     username: '',
@@ -60,6 +62,25 @@ export default function Register() {
     return Object.keys(e).length === 0
   }
 
+  type Field = keyof typeof form
+
+  function setField(key: Field, value: string) {
+    setForm((f) => ({ ...f, [key]: value }))
+    if (errors[key]) {
+      setErrors((prev) => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }
+  }
+
+  function focusFirstInvalid() {
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>('.auth-form [aria-invalid="true"]')?.focus()
+    }, 0)
+  }
+
   async function handleSendCode() {
     // 单独校验邮箱 + 图形验证码
     const err: Record<string, string> = {}
@@ -68,6 +89,7 @@ export default function Register() {
     if (!captchaCode.trim()) err.captcha = '请先输入图形验证码'
     if (Object.keys(err).length > 0) {
       setErrors((prev) => ({ ...prev, ...err }))
+      focusFirstInvalid()
       return
     }
     setSending(true)
@@ -93,7 +115,10 @@ export default function Register() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    if (!validate()) return
+    if (!validate()) {
+      focusFirstInvalid()
+      return
+    }
     setLoading(true)
     try {
       await authApi.registerByEmail({
@@ -127,14 +152,14 @@ export default function Register() {
             placeholder="3-20 个字符"
             autoComplete="username"
             value={form.username}
-            onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
+            onChange={(e) => setField('username', e.target.value)}
             error={errors.username}
           />
           <Input
             label="昵称（可选）"
             placeholder="不填用用户名"
             value={form.nickname}
-            onChange={(e) => setForm((f) => ({ ...f, nickname: e.target.value }))}
+            onChange={(e) => setField('nickname', e.target.value)}
           />
         </div>
         <Input
@@ -143,13 +168,22 @@ export default function Register() {
           placeholder="your@example.com"
           autoComplete="email"
           value={form.email}
-          onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+          onChange={(e) => setField('email', e.target.value)}
           error={errors.email}
         />
         <Captcha
           key={captchaKey}
           captchaCode={captchaCode}
-          onCodeChange={setCaptchaCode}
+          onCodeChange={(code) => {
+            setCaptchaCode(code)
+            if (errors.captcha) {
+              setErrors((prev) => {
+                const next = { ...prev }
+                delete next.captcha
+                return next
+              })
+            }
+          }}
           onCaptchaChange={({ captchaId }) => setCaptchaId(captchaId)}
           error={errors.captcha}
         />
@@ -159,8 +193,9 @@ export default function Register() {
               label="邮箱验证码"
               placeholder="6 位数字"
               inputMode="numeric"
+              maxLength={6}
               value={form.code}
-              onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
+              onChange={(e) => setField('code', e.target.value.replace(/\D/g, ''))}
               error={errors.code}
             />
           </div>
@@ -170,7 +205,7 @@ export default function Register() {
             onClick={handleSendCode}
             loading={sending}
             disabled={countdown > 0 || sending}
-            className="whitespace-nowrap h-[44px] mt-[26px] !px-3.5 !text-[12.5px]"
+            className="mt-[26px] h-[44px] min-w-[104px] whitespace-nowrap !px-3.5 !text-[12.5px] sm:min-w-[124px]"
           >
             {countdown > 0 ? `${countdown}s 后重试` : '发送验证码'}
           </Button>
@@ -182,7 +217,7 @@ export default function Register() {
             placeholder="至少 6 个字符"
             autoComplete="new-password"
             value={form.password}
-            onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+            onChange={(e) => setField('password', e.target.value)}
             error={errors.password}
           />
           <Input
@@ -191,7 +226,7 @@ export default function Register() {
             placeholder="再次输入密码"
             autoComplete="new-password"
             value={form.confirmPassword}
-            onChange={(e) => setForm((f) => ({ ...f, confirmPassword: e.target.value }))}
+            onChange={(e) => setField('confirmPassword', e.target.value)}
             error={errors.confirmPassword}
           />
         </div>

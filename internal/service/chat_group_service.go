@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -19,7 +20,8 @@ type ChatGroupService interface {
 	DisbandGroup(ctx context.Context, operatorID, groupID uint64) error
 	AddMember(ctx context.Context, operatorID, groupID, userID uint64) error
 	KickMember(ctx context.Context, operatorID, groupID, userID uint64) error
-	ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.User, int64, error)
+	// ListMembers 仅群成员可查看成员列表
+	ListMembers(ctx context.Context, viewerID, groupID uint64, page, size int) ([]*model.User, int64, error)
 	SendMessage(ctx context.Context, senderID, groupID uint64, content string) (*model.ChatGroupMessage, error)
 	ListMessages(ctx context.Context, userID, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error)
 	// RecallMessage 撤回群消息。普通成员仅能撤回自己 2 分钟内的消息；群主/管理员可撤回任何消息。
@@ -64,6 +66,9 @@ func (s *chatGroupService) CreateGroup(ctx context.Context, ownerID uint64, name
 	if name == "" {
 		return nil, apperr.ErrBadRequest
 	}
+	if utf8.RuneCountInString(name) > 50 {
+		return nil, apperr.New(40001, 400, "群名称过长（最多 50 字）")
+	}
 	if !isValidHexColor(avatarColor) {
 		return nil, apperr.New(40001, 400, "头像颜色格式错误，需为 #RRGGBB")
 	}
@@ -76,6 +81,9 @@ func (s *chatGroupService) CreateGroup(ctx context.Context, ownerID uint64, name
 		LastMessageAt: now,
 	}
 	if len(description) > 0 && description[0] != nil && *description[0] != "" {
+		if utf8.RuneCountInString(*description[0]) > 200 {
+			return nil, apperr.New(40001, 400, "群公告过长（最多 200 字）")
+		}
 		g.Announcement = description[0]
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -105,6 +113,12 @@ func (s *chatGroupService) CreateGroup(ctx context.Context, ownerID uint64, name
 func (s *chatGroupService) UpdateGroup(ctx context.Context, operatorID, groupID uint64, name, announcement string) error {
 	if name == "" {
 		return apperr.ErrBadRequest
+	}
+	if utf8.RuneCountInString(name) > 50 {
+		return apperr.New(40001, 400, "群名称过长（最多 50 字）")
+	}
+	if utf8.RuneCountInString(announcement) > 200 {
+		return apperr.New(40001, 400, "群公告过长（最多 200 字）")
 	}
 	if err := s.assertAdmin(ctx, groupID, operatorID); err != nil {
 		return err
@@ -176,6 +190,17 @@ func (s *chatGroupService) AddMember(ctx context.Context, operatorID, groupID, u
 	if err := s.assertAdmin(ctx, groupID, operatorID); err != nil {
 		return err
 	}
+	// 校验被邀请用户存在，避免把不存在的用户写入成员表
+	if s.userRepo != nil {
+		target, err := s.userRepo.GetByID(ctx, userID)
+		if err != nil {
+			s.logger.Error("get target user failed", "error", err, "user_id", userID)
+			return apperr.ErrInternal
+		}
+		if target == nil {
+			return apperr.New(40401, 404, "用户不存在")
+		}
+	}
 	exist, err := s.groupRepo.GetMember(ctx, groupID, userID)
 	if err != nil {
 		s.logger.Error("get member failed", "error", err)
@@ -202,6 +227,10 @@ func (s *chatGroupService) AddMember(ctx context.Context, operatorID, groupID, u
 		return s.groupRepo.IncrementMemberCount(ctx, tx, groupID, 1)
 	})
 	if err != nil {
+		// 并发重复添加：唯一索引冲突时返回 409 而非 500
+		if exist, e := s.groupRepo.GetMember(ctx, groupID, userID); e == nil && exist != nil {
+			return apperr.ErrConflict
+		}
 		s.logger.Error("add member tx failed", "error", err)
 		return apperr.ErrInternal
 	}
@@ -262,12 +291,21 @@ func (s *chatGroupService) KickMember(ctx context.Context, operatorID, groupID, 
 	return nil
 }
 
-func (s *chatGroupService) ListMembers(ctx context.Context, groupID uint64, page, size int) ([]*model.User, int64, error) {
+func (s *chatGroupService) ListMembers(ctx context.Context, viewerID, groupID uint64, page, size int) ([]*model.User, int64, error) {
 	if page < 1 {
 		page = 1
 	}
 	if size <= 0 || size > 100 {
 		size = 20
+	}
+	// 仅群成员可查看成员列表，避免任意登录用户枚举群成员
+	m, err := s.groupRepo.GetMember(ctx, groupID, viewerID)
+	if err != nil {
+		s.logger.Error("get member for list members failed", "error", err)
+		return nil, 0, apperr.ErrInternal
+	}
+	if m == nil {
+		return nil, 0, apperr.ErrForbidden
 	}
 	return s.groupRepo.ListMemberUsers(ctx, groupID, page, size)
 }
@@ -276,6 +314,9 @@ func (s *chatGroupService) ListMembers(ctx context.Context, groupID uint64, page
 func (s *chatGroupService) SendMessage(ctx context.Context, senderID, groupID uint64, content string) (*model.ChatGroupMessage, error) {
 	if content == "" {
 		return nil, apperr.ErrBadRequest
+	}
+	if utf8.RuneCountInString(content) > maxMessageRunes {
+		return nil, apperr.New(40001, 400, "消息内容过长（最多 5000 字）")
 	}
 	m, err := s.groupRepo.GetMember(ctx, groupID, senderID)
 	if err != nil {
@@ -339,8 +380,9 @@ func (s *chatGroupService) ListMessages(ctx context.Context, userID, groupID uin
 		s.logger.Error("list messages failed", "error", err)
 		return nil, 0, apperr.ErrInternal
 	}
-	// 列表按 created_at ASC，最后一条为最新；记录已读位置并重置未读
-	if len(list) > 0 {
+	// 仅第一页（最新消息页）按 created_at ASC 的最后一条更新已读位置并清未读；
+	// 翻历史页（page > 1）不能把已读位置回退或清空未读。
+	if page == 1 && len(list) > 0 {
 		lastID := list[len(list)-1].ID
 		if err := s.onlineRepo.SetGroupRead(ctx, userID, groupID, lastID); err != nil {
 			s.logger.Warn("set group read failed", "error", err)
@@ -421,9 +463,13 @@ func (s *chatGroupService) RecallMessage(ctx context.Context, userID, groupID, m
 	}
 
 	now := time.Now()
-	if err := s.groupRepo.RecallMessage(ctx, nil, messageID, now); err != nil {
+	ok, err := s.groupRepo.RecallMessage(ctx, nil, messageID, now)
+	if err != nil {
 		s.logger.Error("recall group message failed", "error", err)
 		return apperr.ErrInternal
+	}
+	if !ok {
+		return apperr.New(40009, 400, "该消息已撤回")
 	}
 	return nil
 }
@@ -479,10 +525,13 @@ func (s *chatGroupService) ListMyGroups(ctx context.Context, userID uint64, page
 		}
 	}
 
-	// 填充富字段
+	// 填充富字段（已撤回消息不泄露原文）
 	for _, g := range list {
 		g.UnreadCount = int(unreadMap[g.ID])
 		if m, ok := lastMsgs[g.ID]; ok {
+			if m.RecalledAt != nil {
+				m.Content = ""
+			}
 			if u, ok := userMap[m.SenderID]; ok {
 				m.Sender = u
 			}

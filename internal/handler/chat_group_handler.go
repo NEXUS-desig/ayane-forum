@@ -121,6 +121,7 @@ func (h *ChatGroupHandler) KickMember(c *gin.Context) {
 }
 
 func (h *ChatGroupHandler) ListMembers(c *gin.Context) {
+	userID := c.GetUint64(middleware.ContextUserID)
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid id"})
@@ -128,7 +129,7 @@ func (h *ChatGroupHandler) ListMembers(c *gin.Context) {
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
-	list, total, err := h.svc.ListMembers(c.Request.Context(), id, page, size)
+	list, total, err := h.svc.ListMembers(c.Request.Context(), userID, id, page, size)
 	if err != nil {
 		writeError(c, err)
 		return

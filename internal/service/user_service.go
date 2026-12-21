@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	"forum/internal/middleware"
@@ -30,13 +32,18 @@ type UserService interface {
 type userService struct {
 	db       *gorm.DB
 	userRepo repository.UserRepository
+	rdb      *redis.Client
 	logger   *slog.Logger
 	audit    AuditService
 }
 
-// NewUserService 创建用户服务
-func NewUserService(db *gorm.DB, userRepo repository.UserRepository) UserService {
-	return &userService{db: db, userRepo: userRepo, logger: slog.Default()}
+// NewUserService 创建用户服务。rdb 可选，用于修改密码后递增令牌版本使旧 token 失效。
+func NewUserService(db *gorm.DB, userRepo repository.UserRepository, rdb ...*redis.Client) UserService {
+	var client *redis.Client
+	if len(rdb) > 0 {
+		client = rdb[0]
+	}
+	return &userService{db: db, userRepo: userRepo, rdb: client, logger: slog.Default()}
 }
 
 // SetAudit 注入审计服务
@@ -49,6 +56,16 @@ func (s *userService) UpdateProfile(ctx context.Context, userID uint64, nickname
 	if nickname == "" {
 		return apperr.ErrBadRequest
 	}
+	if utf8.RuneCountInString(nickname) > 50 {
+		return apperr.New(40001, 400, "昵称过长（最多 50 字）")
+	}
+	// 兼容前端：空字符串表示“不修改”；接受 #RGB / #RRGGBB（前端同样支持简写）
+	if avatarColor != nil && *avatarColor != "" && !isValidUserColor(*avatarColor) {
+		return apperr.New(40001, 400, "头像颜色格式错误，需为 #RGB 或 #RRGGBB")
+	}
+	if signature != nil && utf8.RuneCountInString(*signature) > 200 {
+		return apperr.New(40001, 400, "签名过长（最多 200 字）")
+	}
 	cur, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return apperr.ErrInternal
@@ -58,7 +75,7 @@ func (s *userService) UpdateProfile(ctx context.Context, userID uint64, nickname
 	}
 	// 未提交的字段保持原值，避免清空已有头像色/签名
 	color := cur.AvatarColor
-	if avatarColor != nil {
+	if avatarColor != nil && *avatarColor != "" {
 		color = *avatarColor
 	}
 	sig := cur.Signature
@@ -107,8 +124,8 @@ func (s *userService) UseAvatar(ctx context.Context, userID, avatarID uint64) er
 }
 
 func (s *userService) ChangePassword(ctx context.Context, userID uint64, oldPassword, newPassword string) error {
-	if len(newPassword) < 6 {
-		return apperr.New(40001, 400, "密码至少 6 位")
+	if err := validatePassword(newPassword); err != nil {
+		return err
 	}
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
@@ -124,7 +141,33 @@ func (s *userService) ChangePassword(ctx context.Context, userID uint64, oldPass
 	if err != nil {
 		return apperr.ErrInternal
 	}
-	return s.userRepo.UpdatePassword(ctx, userID, hash)
+	if err := s.userRepo.UpdatePassword(ctx, userID, hash); err != nil {
+		return apperr.ErrInternal
+	}
+	// 递增令牌版本：改密后所有旧 token（含当前 token）立即失效，需重新登录
+	if s.rdb != nil {
+		if _, err := repository.BumpTokenVersionWith(ctx, s.rdb, userID); err != nil {
+			s.logger.Warn("bump token version failed", "error", err, "user_id", userID)
+		}
+	}
+	return nil
+}
+
+// isValidUserColor 校验用户头像色：#RGB 或 #RRGGBB
+func isValidUserColor(s string) bool {
+	if len(s) != 4 && len(s) != 7 {
+		return false
+	}
+	if s[0] != '#' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *userService) GetProfile(ctx context.Context, userID uint64) (*model.User, error) {
@@ -135,6 +178,8 @@ func (s *userService) GetProfile(ctx context.Context, userID uint64) (*model.Use
 	if user == nil {
 		return nil, apperr.ErrNotFound
 	}
+	// /profile 与资料更新响应仅返回本人，可包含 email
+	user.Self = true
 	return user, nil
 }
 

@@ -21,6 +21,9 @@ function applyTheme(theme: Theme) {
     root.classList.remove('light')
   }
   localStorage.setItem(THEME_KEY, theme)
+  // 同步移动端浏览器地址栏 / 状态栏颜色
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', theme === 'light' ? '#eef4fb' : '#0c1526')
 }
 
 interface UiState {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -11,6 +12,8 @@ import (
 	"forum/internal/repository"
 	apperr "forum/pkg/errors"
 )
+
+const maxMessageRunes = 5000
 
 type ConversationService interface {
 	// GetOrCreateConversation 获取或创建两个用户的单聊会话
@@ -105,6 +108,9 @@ func (s *conversationService) GetOrCreateConversation(ctx context.Context, userA
 func (s *conversationService) SendMessage(ctx context.Context, senderID, conversationID uint64, content string) (*model.Message, error) {
 	if content == "" {
 		return nil, apperr.ErrBadRequest
+	}
+	if utf8.RuneCountInString(content) > maxMessageRunes {
+		return nil, apperr.New(40001, 400, "消息内容过长（最多 5000 字）")
 	}
 	conv, err := s.convRepo.GetByID(ctx, conversationID)
 	if err != nil {
@@ -231,9 +237,13 @@ func (s *conversationService) ListConversations(ctx context.Context, userID uint
 		if u, ok := userMap[peerID]; ok {
 			c.OtherUser = u
 		}
-		// 最后消息
+		// 最后消息（已撤回消息不泄露原文）
 		if m, ok := lastMsgs[c.ID]; ok {
-			c.LastMessage = m.Content
+			if m.RecalledAt != nil {
+				c.LastMessage = ""
+			} else {
+				c.LastMessage = m.Content
+			}
 			if u, ok := userMap[m.SenderID]; ok {
 				c.LastMessageUser = u
 			}
@@ -309,9 +319,14 @@ func (s *conversationService) RecallMessage(ctx context.Context, userID, message
 		return apperr.New(40010, 400, "超过 2 分钟，无法撤回")
 	}
 	now := time.Now()
-	if err := s.convRepo.RecallMessage(ctx, nil, messageID, now); err != nil {
+	ok, err := s.convRepo.RecallMessage(ctx, nil, messageID, now)
+	if err != nil {
 		s.logger.Error("recall message failed", "error", err)
 		return apperr.ErrInternal
+	}
+	if !ok {
+		// 并发撤回：已被其他请求撤回
+		return apperr.New(40009, 400, "该消息已撤回")
 	}
 	return nil
 }

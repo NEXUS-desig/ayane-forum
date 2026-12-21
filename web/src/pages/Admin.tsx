@@ -6,14 +6,18 @@ import { adminApi, downloadBackup, type BackupFile } from '../api/admin'
 import { useCategoryStore } from '../stores/categoryStore'
 import type { Category } from '../types'
 import Empty from '../components/common/Empty'
-import Loading from '../components/common/Loading'
+import ErrorState from '../components/common/ErrorState'
+import Input from '../components/common/Input'
+import Modal from '../components/common/Modal'
 import Icon from '../components/common/Icon'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatTime } from '../utils/format'
 import clsx from 'clsx'
 
 type Tab = 'categories' | 'roles' | 'backups'
 
 export default function Admin() {
+  useDocumentTitle('管理后台')
   const [tab, setTab] = useState<Tab>('categories')
 
   const tabs: { key: Tab; label: string; icon: 'grid' | 'shield' | 'database' }[] = [
@@ -21,6 +25,18 @@ export default function Admin() {
     { key: 'roles', label: '角色管理', icon: 'shield' },
     { key: 'backups', label: '数据备份', icon: 'database' },
   ]
+
+  function handleTabKey(e: React.KeyboardEvent, index: number) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+    e.preventDefault()
+    let next = index
+    if (e.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
+    if (e.key === 'ArrowRight') next = (index + 1) % tabs.length
+    if (e.key === 'Home') next = 0
+    if (e.key === 'End') next = tabs.length - 1
+    setTab(tabs[next].key)
+    document.getElementById(`admin-tab-${tabs[next].key}`)?.focus()
+  }
 
   return (
     <div className="page-enter max-w-[1060px] mx-auto space-y-6">
@@ -37,10 +53,16 @@ export default function Admin() {
         </div>
       </section>
 
-      <div className="flex items-center gap-1.5 border-b border-[var(--color-border)] overflow-x-auto">
-        {tabs.map((t) => (
+      <div role="tablist" aria-label="管理后台栏目" className="flex items-center gap-1.5 border-b border-[var(--color-border)] overflow-x-auto">
+        {tabs.map((t, i) => (
           <button
             key={t.key}
+            id={`admin-tab-${t.key}`}
+            role="tab"
+            aria-selected={tab === t.key}
+            aria-controls={`admin-panel-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
+            onKeyDown={(e) => handleTabKey(e, i)}
             onClick={() => setTab(t.key)}
             className={clsx(
               'relative flex items-center gap-2 px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors',
@@ -58,7 +80,15 @@ export default function Admin() {
         ))}
       </div>
 
-      {tab === 'categories' ? <CategoryAdmin /> : tab === 'roles' ? <RoleAdmin /> : <BackupAdmin />}
+      <div
+        id={`admin-panel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`admin-tab-${tab}`}
+        tabIndex={0}
+        className="outline-none"
+      >
+        {tab === 'categories' ? <CategoryAdmin /> : tab === 'roles' ? <RoleAdmin /> : <BackupAdmin />}
+      </div>
     </div>
   )
 }
@@ -66,6 +96,8 @@ export default function Admin() {
 // 版块管理
 function CategoryAdmin() {
   const categories = useCategoryStore((s) => s.categories)
+  const loading = useCategoryStore((s) => s.loading)
+  const error = useCategoryStore((s) => s.error)
   const load = useCategoryStore((s) => s.load)
   const [editing, setEditing] = useState<Category | null>(null)
   const [showForm, setShowForm] = useState(false)
@@ -87,7 +119,7 @@ function CategoryAdmin() {
     try {
       await categoryApi.delete(c.id)
       toast.success('已删除')
-      load()
+      load(true)
     } catch {
       /* 拦截器已处理 */
     }
@@ -106,12 +138,36 @@ function CategoryAdmin() {
         </button>
       </div>
 
-      {categories.length === 0 ? (
+      {loading && categories.length === 0 ? (
+        <div className="panel overflow-hidden" role="status" aria-label="正在加载版块">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-4 border-b border-[var(--color-border)] px-5 py-4 last:border-0">
+              <span className="skeleton h-3 w-8 rounded" />
+              <span className="skeleton h-4 w-36 rounded" />
+              <span className="skeleton h-3 flex-1 rounded" />
+              <span className="skeleton h-3 w-12 rounded" />
+            </div>
+          ))}
+        </div>
+      ) : error && categories.length === 0 ? (
+        <div className="panel">
+          <ErrorState title="版块加载失败" onRetry={() => load(true)} />
+        </div>
+      ) : categories.length === 0 ? (
         <div className="panel">
           <Empty title="暂无版块" description="点击右上角新建第一个版块" />
         </div>
       ) : (
-        <div className="panel overflow-hidden overflow-x-auto">
+        <>
+        <p className="text-right text-[11px] text-[var(--color-text-muted)] sm:hidden" aria-hidden>
+          左右滑动查看完整表格 →
+        </p>
+        <div
+          className="panel table-scroll overflow-hidden"
+          tabIndex={0}
+          role="region"
+          aria-label="版块列表，可横向滚动"
+        >
           <table className="admin-table min-w-[760px]">
             <thead>
               <tr>
@@ -134,13 +190,18 @@ function CategoryAdmin() {
                   <td className="mono">{c.sort_order}</td>
                   <td className="mono !text-xs !text-[var(--color-text-muted)]">{formatTime(c.created_at)}</td>
                   <td className="!text-right whitespace-nowrap">
-                    <button onClick={() => handleEdit(c)} className="btn-ghost !py-1.5 !px-2.5 !text-xs">
+                    <button
+                      onClick={() => handleEdit(c)}
+                      className="btn-ghost !py-1.5 !px-2.5 !text-xs"
+                      aria-label={`编辑版块 ${c.name}`}
+                    >
                       <Icon name="edit" className="w-3.5 h-3.5" />
                       编辑
                     </button>
                     <button
                       onClick={() => handleDelete(c)}
                       className="btn-ghost !py-1.5 !px-2.5 !text-xs !text-[var(--color-danger)] hover:!bg-[var(--color-danger-soft)]"
+                      aria-label={`删除版块 ${c.name}`}
                     >
                       <Icon name="trash" className="w-3.5 h-3.5" />
                       删除
@@ -151,6 +212,7 @@ function CategoryAdmin() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       {showForm && (
@@ -159,7 +221,7 @@ function CategoryAdmin() {
           onClose={() => setShowForm(false)}
           onSaved={() => {
             setShowForm(false)
-            load()
+            load(true)
           }}
         />
       )}
@@ -181,10 +243,11 @@ function CategoryForm({
   const [description, setDescription] = useState(category?.description || '')
   const [sortOrder, setSortOrder] = useState(category?.sort_order ?? 0)
   const [saving, setSaving] = useState(false)
+  const [nameError, setNameError] = useState('')
 
   async function handleSave() {
     if (!name.trim()) {
-      toast.error('名称不能为空')
+      setNameError('名称不能为空')
       return
     }
     setSaving(true)
@@ -206,57 +269,42 @@ function CategoryForm({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-5">
-          <div>
-            <div className="eyebrow mb-1">{category ? '// EDIT' : '// CREATE'}</div>
-            <h3 className="text-base font-bold text-[var(--color-text-primary)]">
-              {category ? '编辑版块' : '新建版块'}
-            </h3>
-          </div>
-          <button onClick={onClose} className="icon-btn !w-8 !h-8" aria-label="关闭">
-            <Icon name="x" className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="space-y-3.5">
-          <div>
-            <label className="label">名称</label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="input-base w-full"
-              maxLength={50}
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="label">描述</label>
-            <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="input-base w-full"
-              maxLength={200}
-            />
-          </div>
-          <div>
-            <label className="label">排序（数字越小越靠前）</label>
-            <input
-              type="number"
-              value={sortOrder}
-              onChange={(e) => setSortOrder(Number(e.target.value))}
-              className="input-base w-full"
-            />
-          </div>
-        </div>
-        <div className="flex justify-end gap-2 mt-5">
-          <button onClick={onClose} className="btn-ghost text-sm">取消</button>
-          <button onClick={handleSave} disabled={saving} className="btn-primary text-sm">
-            {saving ? '保存中...' : '保存'}
-          </button>
-        </div>
+    <Modal title={category ? '编辑版块' : '新建版块'} onClose={onClose}>
+      <div className="mb-4 text-[11px] font-mono uppercase tracking-widest text-[var(--color-text-muted)]">
+        {category ? '// EDIT CHANNEL' : '// CREATE CHANNEL'}
       </div>
-    </div>
+      <div className="space-y-3.5">
+        <Input
+          label="名称"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value)
+            if (nameError) setNameError('')
+          }}
+          maxLength={50}
+          autoFocus
+          error={nameError}
+        />
+        <Input
+          label="描述"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          maxLength={200}
+        />
+        <Input
+          label="排序（数字越小越靠前）"
+          type="number"
+          value={sortOrder}
+          onChange={(e) => setSortOrder(Number(e.target.value) || 0)}
+        />
+      </div>
+      <div className="flex justify-end gap-2 mt-5">
+        <button onClick={onClose} className="btn-ghost text-sm">取消</button>
+        <button onClick={handleSave} disabled={saving} aria-busy={saving || undefined} className="btn-primary text-sm">
+          {saving ? '保存中...' : '保存'}
+        </button>
+      </div>
+    </Modal>
   )
 }
 
@@ -297,18 +345,20 @@ function RoleAdmin() {
         </p>
         <div className="flex flex-wrap gap-3 items-end">
           <div className="flex-1 min-w-[150px]">
-            <label className="label">用户 ID</label>
+            <label className="label" htmlFor="role-user-id">用户 ID</label>
             <input
+              id="role-user-id"
               value={userId}
-              onChange={(e) => setUserId(e.target.value)}
+              onChange={(e) => setUserId(e.target.value.replace(/\D/g, ''))}
               className="input-base w-full"
               placeholder="用户 ID（数字）"
               inputMode="numeric"
             />
           </div>
           <div className="flex-1 min-w-[150px]">
-            <label className="label">目标角色</label>
+            <label className="label" htmlFor="role-target">目标角色</label>
             <select
+              id="role-target"
               value={role}
               onChange={(e) => setRole(Number(e.target.value))}
               className="input-base w-full"
@@ -318,7 +368,7 @@ function RoleAdmin() {
               <option value={2}>管理员</option>
             </select>
           </div>
-          <button onClick={handleSetRole} disabled={saving} className="btn-primary">
+          <button onClick={handleSetRole} disabled={saving} aria-busy={saving || undefined} className="btn-primary">
             {saving ? '提交中...' : '设置角色'}
           </button>
         </div>
@@ -356,12 +406,17 @@ function BackupAdmin() {
   const [files, setFiles] = useState<BackupFile[] | null>(null)
   const [creating, setCreating] = useState(false)
   const [downloading, setDownloading] = useState<string | null>(null)
+  const [error, setError] = useState(false)
 
   const load = () => {
+    setError(false)
     adminApi
       .listBackups()
       .then((res) => setFiles(res.data.list || []))
-      .catch(() => setFiles([]))
+      .catch(() => {
+        setFiles([])
+        setError(true)
+      })
   }
   useEffect(() => {
     load()
@@ -408,22 +463,41 @@ function BackupAdmin() {
             数据库每 6 小时自动备份一次（服务端配置），也可手动立即备份；旧备份按保留份数自动清理。
           </p>
         </div>
-        <button onClick={handleCreate} disabled={creating} className="btn-primary !py-2 !px-3.5 !text-[13px]">
+        <button onClick={handleCreate} disabled={creating} aria-busy={creating || undefined} className="btn-primary !py-2 !px-3.5 !text-[13px]">
           <Icon name="database" className="w-4 h-4" />
           {creating ? '备份中...' : '立即备份'}
         </button>
       </div>
 
       {files === null ? (
+        <div className="panel overflow-hidden" role="status" aria-label="正在加载备份">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-4 border-b border-[var(--color-border)] px-5 py-4 last:border-0">
+              <span className="skeleton h-4 w-56 rounded" />
+              <span className="skeleton h-3 w-20 rounded" />
+              <span className="skeleton ml-auto h-3 w-32 rounded" />
+            </div>
+          ))}
+        </div>
+      ) : error ? (
         <div className="panel">
-          <Loading label="加载备份" />
+          <ErrorState title="备份列表加载失败" onRetry={load} />
         </div>
       ) : files.length === 0 ? (
         <div className="panel">
           <Empty title="暂无备份" description="点击「立即备份」，或等待自动备份" />
         </div>
       ) : (
-        <div className="panel overflow-hidden overflow-x-auto">
+        <>
+        <p className="text-right text-[11px] text-[var(--color-text-muted)] sm:hidden" aria-hidden>
+          左右滑动查看完整表格 →
+        </p>
+        <div
+          className="panel table-scroll overflow-hidden"
+          tabIndex={0}
+          role="region"
+          aria-label="备份列表，可横向滚动"
+        >
           <table className="admin-table min-w-[560px]">
             <thead>
               <tr>
@@ -443,6 +517,7 @@ function BackupAdmin() {
                     <button
                       onClick={() => handleDownload(f.name)}
                       disabled={downloading === f.name}
+                      aria-busy={downloading === f.name || undefined}
                       className="btn-soft !py-1.5 !px-3 !text-xs"
                     >
                       <Icon name="download" className="w-3.5 h-3.5" />
@@ -454,6 +529,7 @@ function BackupAdmin() {
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   )

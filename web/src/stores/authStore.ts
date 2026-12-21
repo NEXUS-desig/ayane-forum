@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { User } from '../types'
 import { tokenUtil } from '../utils/token'
+import { useNotifyStore } from './notifyStore'
 
 interface AuthState {
   token: string | null
@@ -22,6 +23,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   setUser: (user) => set({ user }),
   clear: () => {
     tokenUtil.clear()
+    useNotifyStore.getState().reset()
     set({ token: null, user: null, isAuthed: false })
   },
 }))

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"forum/internal/model"
 )
@@ -21,8 +22,9 @@ type ConversationRepository interface {
 	ListMessages(ctx context.Context, conversationID uint64, page, size int) ([]*model.Message, int64, error)
 	// GetMessageByID 按 id 查询单条消息（撤回时用）
 	GetMessageByID(ctx context.Context, id uint64) (*model.Message, error)
-	// RecallMessage 将消息标记为已撤回（设置 recalled_at = now）
-	RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) error
+	// RecallMessage 将消息标记为已撤回（设置 recalled_at = now）。
+	// 仅当消息此前未撤回时生效，返回 true 表示本次实际撤回（并发撤回只有一次成功）。
+	RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) (bool, error)
 	// GetLastMessages 批量获取多个会话的最后一条消息，返回 map[conversationID]*Message
 	GetLastMessages(ctx context.Context, conversationIDs []uint64) (map[uint64]*model.Message, error)
 	// MarkMessagesRead 将会话中对方发的未读消息标记已读，返回受影响行数
@@ -39,14 +41,20 @@ func NewConversationRepository(db *gorm.DB) ConversationRepository {
 	return &conversationRepository{db: db}
 }
 
-// GetOrCreate 用 FirstOrCreate 命中联合唯一索引，并发下由 DB 约束兜底
+// GetOrCreate 依赖联合唯一索引 + INSERT IGNORE 实现并发安全：
+// 先尝试插入，若已存在（冲突）再按唯一键查询，避免 FirstOrCreate 并发下返回重复键错误。
 func (r *conversationRepository) GetOrCreate(ctx context.Context, user1ID, user2ID uint64) (*model.Conversation, error) {
-	var c model.Conversation
-	err := r.db.WithContext(ctx).
-		Where(model.Conversation{User1ID: user1ID, User2ID: user2ID}).
-		Attrs(model.Conversation{LastMessageAt: time.Now()}).
-		FirstOrCreate(&c).Error
-	if err != nil {
+	c := model.Conversation{User1ID: user1ID, User2ID: user2ID, LastMessageAt: time.Now()}
+	if err := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&c).Error; err != nil {
+		return nil, err
+	}
+	if c.ID != 0 {
+		return &c, nil
+	}
+	// 冲突：已有会话，查询返回（不覆盖原 last_message_at）
+	if err := r.db.WithContext(ctx).
+		Where("user1_id = ? AND user2_id = ?", user1ID, user2ID).
+		First(&c).Error; err != nil {
 		return nil, err
 	}
 	return &c, nil
@@ -67,7 +75,7 @@ func (r *conversationRepository) ListByUser(ctx context.Context, userID uint64, 
 	var list []*model.Conversation
 	var total int64
 	q := r.db.WithContext(ctx).Model(&model.Conversation{}).
-		Where("user1_id = ? OR user2_id = ?", userID, userID)
+		Where("(user1_id = ? OR user2_id = ?)", userID, userID)
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -102,8 +110,9 @@ func (r *conversationRepository) ListMessages(ctx context.Context, conversationI
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	// page=1 返回最新一页；页内仍按时间正序，方便前端直接渲染
-	if err := q.Order("created_at DESC").
+	// page=1 返回最新一页；页内仍按时间正序，方便前端直接渲染。
+	// created_at 相同时（同秒/同毫秒）用 id 兜底，保证分页稳定。
+	if err := q.Order("created_at DESC, id DESC").
 		Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
 		return nil, 0, err
 	}
@@ -124,13 +133,18 @@ func (r *conversationRepository) GetMessageByID(ctx context.Context, id uint64) 
 	return &m, nil
 }
 
-func (r *conversationRepository) RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) error {
+func (r *conversationRepository) RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) (bool, error) {
 	db := r.db
 	if tx != nil {
 		db = tx
 	}
-	return db.WithContext(ctx).Model(&model.Message{}).Where("id = ?", id).
-		Update("recalled_at", now).Error
+	res := db.WithContext(ctx).Model(&model.Message{}).
+		Where("id = ? AND recalled_at IS NULL", id).
+		Update("recalled_at", now)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // GetLastMessages 批量获取多个会话的最后一条消息（按 id 最大）。
@@ -181,7 +195,7 @@ func (r *conversationRepository) CountUnreadByUser(ctx context.Context, userID u
 		Select("messages.conversation_id AS conversation_id, COUNT(*) AS cnt").
 		Joins("JOIN conversations ON conversations.id = messages.conversation_id").
 		Where("messages.sender_id != ? AND messages.read_at IS NULL", userID).
-		Where("conversations.user1_id = ? OR conversations.user2_id = ?", userID, userID).
+		Where("(conversations.user1_id = ? OR conversations.user2_id = ?)", userID, userID).
 		Group("messages.conversation_id").
 		Scan(&rows).Error
 	if err != nil {

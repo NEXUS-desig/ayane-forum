@@ -21,6 +21,8 @@ type PostRepository interface {
 	// ListLatest 全站最新帖子（按最后回复时间倒序）
 	ListLatest(ctx context.Context, page, size int) ([]*model.Post, int64, error)
 	UpdateReplyMeta(ctx context.Context, tx *gorm.DB, postID, userID uint64, t time.Time) error
+	// DecrementReplyCount 减少回复数（不低于 0），删除评论时调用
+	DecrementReplyCount(ctx context.Context, tx *gorm.DB, postID uint64, delta int) error
 	IncrementCount(ctx context.Context, tx *gorm.DB, id uint64, field string, delta int) error
 	UpdateStatus(ctx context.Context, id uint64, status int8) error
 }
@@ -121,16 +123,29 @@ func (r *postRepository) UpdateReplyMeta(ctx context.Context, tx *gorm.DB, postI
 		}).Error
 }
 
+func (r *postRepository) DecrementReplyCount(ctx context.Context, tx *gorm.DB, postID uint64, delta int) error {
+	if delta <= 0 {
+		return nil
+	}
+	db := r.db
+	if tx != nil {
+		db = tx
+	}
+	return db.WithContext(ctx).Model(&model.Post{}).Where("id = ?", postID).
+		UpdateColumn("reply_count", gorm.Expr("CASE WHEN reply_count - ? < 0 THEN 0 ELSE reply_count - ? END", delta, delta)).Error
+}
+
 func (r *postRepository) IncrementCount(ctx context.Context, tx *gorm.DB, id uint64, field string, delta int) error {
 	db := r.db
 	if tx != nil {
 		db = tx
 	}
 	return db.WithContext(ctx).Model(&model.Post{}).Where("id = ?", id).
-		UpdateColumn(field, gorm.Expr(field+" + ?", delta)).Error
+		UpdateColumn(field, gorm.Expr("CASE WHEN "+field+" + ? < 0 THEN 0 ELSE "+field+" + ? END", delta, delta)).Error
 }
 
 func (r *postRepository) UpdateStatus(ctx context.Context, id uint64, status int8) error {
+	// 不依据 RowsAffected 判断存在性：MySQL 在“值未变化”时 affected rows 也为 0
 	return r.db.WithContext(ctx).Model(&model.Post{}).Where("id = ?", id).
 		Update("status", status).Error
 }

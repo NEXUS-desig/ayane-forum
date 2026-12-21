@@ -17,7 +17,7 @@ func RequestLog(logger *slog.Logger) gin.HandlerFunc {
 		if latency > 500*time.Millisecond {
 			level = slog.LevelWarn
 		}
-		logger.Log(nil, level, "request",
+		logger.Log(c.Request.Context(), level, "request",
 			"method", c.Request.Method,
 			"path", c.Request.URL.Path,
 			"status", c.Writer.Status(),

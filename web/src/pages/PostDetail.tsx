@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { postApi } from '../api/post'
@@ -7,12 +7,14 @@ import { interactionApi } from '../api/interaction'
 import { useAuthStore } from '../stores/authStore'
 import type { Post, Comment } from '../types'
 import Markdown from '../components/common/Markdown'
-import Loading from '../components/common/Loading'
 import Empty from '../components/common/Empty'
+import ErrorState from '../components/common/ErrorState'
+import { PostDetailSkeleton, CommentListSkeleton } from '../components/common/Skeleton'
 import Pagination from '../components/common/Pagination'
 import InteractionBar from '../components/post/InteractionBar'
 import Avatar from '../components/common/Avatar'
 import Icon from '../components/common/Icon'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatTime, formatRelative, formatCount } from '../utils/format'
 import clsx from 'clsx'
 
@@ -27,7 +29,9 @@ export default function PostDetail() {
   const postId = Number(id)
 
   const [post, setPost] = useState<Post | null>(null)
+  const [postError, setPostError] = useState(false)
   const [comments, setComments] = useState<Comment[] | null>(null)
+  const [commentsError, setCommentsError] = useState(false)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [replyTo, setReplyTo] = useState<Comment | null>(null)
@@ -35,20 +39,48 @@ export default function PostDetail() {
   const [commentContent, setCommentContent] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [replySubmitting, setReplySubmitting] = useState(false)
+  const [replyReveal, setReplyReveal] = useState({ id: 0, key: 0 })
+  const postReqRef = useRef(0)
+  const commentsReqRef = useRef(0)
+  useDocumentTitle(post?.title || (postError ? '帖子不存在' : '帖子'))
 
-  const loadPost = useCallback(() => {
-    postApi.get(postId).then((res) => setPost(res.data)).catch(() => setPost(null))
+  const loadPost = useCallback(async () => {
+    const req = ++postReqRef.current
+    setPostError(false)
+    setPost(null)
+    try {
+      const res = await postApi.get(postId)
+      if (req !== postReqRef.current) return
+      setPost(res.data)
+    } catch {
+      if (req !== postReqRef.current) return
+      setPostError(true)
+    }
   }, [postId])
 
-  const loadComments = useCallback(() => {
-    commentApi
-      .listByPost(postId, page, PAGE_SIZE)
-      .then((res) => {
+  const loadComments = useCallback(
+    async (showSkeleton = true) => {
+      const req = ++commentsReqRef.current
+      if (showSkeleton) setComments(null)
+      setCommentsError(false)
+      try {
+        const res = await commentApi.listByPost(postId, page, PAGE_SIZE)
+        if (req !== commentsReqRef.current) return
         setComments(res.data.list || [])
         setTotal(res.data.total)
-      })
-      .catch(() => setComments([]))
-  }, [postId, page])
+      } catch {
+        if (req !== commentsReqRef.current) return
+        setComments([])
+        setCommentsError(true)
+      }
+    },
+    [postId, page],
+  )
+
+  useEffect(() => {
+    setPage(1)
+    setReplyTo(null)
+  }, [postId])
 
   useEffect(() => {
     if (isAuthed) loadPost()
@@ -59,14 +91,16 @@ export default function PostDetail() {
   }, [isAuthed, loadComments])
 
   async function handleComment() {
-    if (!commentContent.trim()) return
+    if (!commentContent.trim() || submitting) return
     setSubmitting(true)
     try {
       await commentApi.create({ post_id: postId, content: commentContent })
       setCommentContent('')
-      toast.success('评论成功')
-      loadComments()
-      loadPost()
+      toast.success('评论已发布')
+      setPost((p) => (p ? { ...p, reply_count: (p.reply_count || 0) + 1 } : p))
+      const lastPage = Math.max(1, Math.ceil((total + 1) / PAGE_SIZE))
+      if (lastPage !== page) setPage(lastPage)
+      else await loadComments(false)
     } catch {
       /* 拦截器已处理 */
     } finally {
@@ -81,9 +115,10 @@ export default function PostDetail() {
       await commentApi.create({ post_id: postId, parent_id: comment.id, content: replyContent })
       setReplyContent('')
       setReplyTo(null)
-      toast.success('回复成功')
-      loadComments()
-      loadPost()
+      toast.success('回复已发布')
+      setPost((p) => (p ? { ...p, reply_count: (p.reply_count || 0) + 1 } : p))
+      setReplyReveal({ id: comment.id, key: Date.now() })
+      await loadComments(false)
     } catch {
       /* 拦截器已处理 */
     } finally {
@@ -92,14 +127,32 @@ export default function PostDetail() {
   }
 
   async function handleDeleteComment(commentId: number) {
-    if (!confirm('确定删除这条评论？')) return
+    if (!confirm('确定删除这条评论？此操作不可恢复。')) return
     try {
       await commentApi.delete(commentId)
-      toast.success('已删除')
-      loadComments()
-      loadPost()
+      toast.success('评论已删除')
+      setPost((p) => (p ? { ...p, reply_count: Math.max(0, (p.reply_count || 0) - 1) } : p))
+      if (comments && comments.length === 1 && page > 1) setPage(page - 1)
+      else await loadComments(false)
     } catch {
       /* 拦截器已处理 */
+    }
+  }
+
+  function changePage(next: number) {
+    setPage(next)
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.setTimeout(() => {
+      document.getElementById('comments')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    }, 0)
+  }
+
+  async function handleCopyLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.href)
+      toast.success('帖子链接已复制')
+    } catch {
+      toast.error('复制失败，请从地址栏手动复制')
     }
   }
 
@@ -121,12 +174,33 @@ export default function PostDetail() {
   if (!isAuthed) {
     return (
       <div className="panel p-8 text-center text-[var(--color-text-muted)]">
-        请先 <Link to="/login" className="text-[var(--color-primary)]">登录</Link> 后查看帖子
+        请先{' '}
+        <Link to="/login" state={{ from: { pathname: `/post/${postId}` } }} className="text-[var(--color-primary)] hover:underline">
+          登录
+        </Link>{' '}
+        后查看帖子
       </div>
     )
   }
 
-  if (!post) return <Loading label="加载帖子" />
+  if (postError) {
+    return (
+      <div className="panel mx-auto max-w-2xl">
+        <ErrorState
+          title="帖子暂时无法打开"
+          description="它可能已被删除，或链接地址有误。"
+          onRetry={loadPost}
+          action={
+            <Link to="/" className="btn-ghost mb-2 !text-xs">
+              返回首页
+            </Link>
+          }
+        />
+      </div>
+    )
+  }
+
+  if (!post) return <PostDetailSkeleton />
 
   const isAuthor = !!user && post.user_id === user.id
   const canEdit = isAuthor
@@ -236,7 +310,7 @@ export default function PostDetail() {
           </article>
 
           {/* 评论区 */}
-          <section className="panel overflow-hidden" id="comments">
+          <section className="panel overflow-hidden scroll-mt-20" id="comments">
             <div className="px-5 sm:px-8 py-5 border-b border-[var(--color-border)] flex items-center justify-between">
               <div>
                 <div className="eyebrow mb-1">// REPLIES</div>
@@ -261,9 +335,16 @@ export default function PostDetail() {
                     <textarea
                       value={commentContent}
                       onChange={(e) => setCommentContent(e.target.value)}
-                      placeholder="写下你的看法…"
+                      placeholder="写下你的看法…（Ctrl/⌘ + Enter 发送）"
                       rows={3}
                       maxLength={2000}
+                      aria-label="写评论"
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                          e.preventDefault()
+                          handleComment()
+                        }
+                      }}
                       className="input-base w-full resize-y min-h-[84px]"
                     />
                     <div className="mt-2.5 flex items-center justify-between gap-3">
@@ -273,6 +354,7 @@ export default function PostDetail() {
                       <button
                         onClick={handleComment}
                         disabled={submitting || !commentContent.trim()}
+                        aria-busy={submitting || undefined}
                         className="btn-primary !py-2 !px-4 !text-[13px]"
                       >
                         <Icon name="send" className="w-3.5 h-3.5" />
@@ -285,7 +367,14 @@ export default function PostDetail() {
             </div>
 
             {comments === null ? (
-              <Loading label="加载评论" />
+              <CommentListSkeleton rows={4} />
+            ) : commentsError ? (
+              <ErrorState
+                compact
+                title="评论加载失败"
+                description="帖子本身仍然可以阅读，请稍后重试评论。"
+                onRetry={() => loadComments()}
+              />
             ) : comments.length === 0 ? (
               <Empty title="还没有评论" description="来说两句吧" />
             ) : (
@@ -300,6 +389,7 @@ export default function PostDetail() {
                     replyOpen={replyTo?.id === c.id}
                     replyContent={replyContent}
                     replySubmitting={replySubmitting}
+                    revealKey={replyReveal.id === c.id ? replyReveal.key : 0}
                     onReplyToggle={() => {
                       if (replyTo?.id === c.id) {
                         setReplyTo(null)
@@ -314,9 +404,7 @@ export default function PostDetail() {
                     onDelete={() => handleDeleteComment(c.id)}
                   />
                 ))}
-                <div className="border-t border-[var(--color-border)]">
-                  <Pagination page={page} total={total} size={PAGE_SIZE} onChange={setPage} />
-                </div>
+                <Pagination page={page} total={total} size={PAGE_SIZE} onChange={changePage} />
               </div>
             )}
           </section>
@@ -384,10 +472,7 @@ export default function PostDetail() {
               </div>
             </dl>
             <button
-              onClick={() => {
-                navigator.clipboard?.writeText(window.location.href)
-                toast.success('链接已复制')
-              }}
+              onClick={handleCopyLink}
               className="btn-outline w-full mt-5 !py-2 !text-xs"
             >
               <Icon name="link" className="w-3.5 h-3.5" />
@@ -408,6 +493,7 @@ function CommentItem({
   replyOpen,
   replyContent,
   replySubmitting,
+  revealKey,
   onReplyToggle,
   onReplyChange,
   onSubmitReply,
@@ -420,6 +506,7 @@ function CommentItem({
   replyOpen: boolean
   replyContent: string
   replySubmitting: boolean
+  revealKey: number
   onReplyToggle: () => void
   onReplyChange: (v: string) => void
   onSubmitReply: () => void
@@ -427,6 +514,7 @@ function CommentItem({
 }) {
   const [liked, setLiked] = useState(!!comment.liked)
   const [likeCount, setLikeCount] = useState(comment.like_count)
+  const [liking, setLiking] = useState(false)
   const [showReplies, setShowReplies] = useState(false)
   const [replies, setReplies] = useState<Comment[] | null>(null)
   const [replyTotal, setReplyTotal] = useState(comment.reply_count ?? 0)
@@ -436,6 +524,12 @@ function CommentItem({
   useEffect(() => {
     setReplyTotal(comment.reply_count ?? 0)
   }, [comment.reply_count])
+
+  // 父级刷新评论后同步点赞状态，避免与服务端数据脱节。
+  useEffect(() => {
+    setLiked(!!comment.liked)
+    setLikeCount(comment.like_count)
+  }, [comment.liked, comment.like_count])
 
   async function loadReplies(p = 1) {
     setLoadingReplies(true)
@@ -452,6 +546,15 @@ function CommentItem({
     }
   }
 
+  // 自己刚发出回复时，直接展开该楼并刷新，确保能立刻看到回复结果。
+  useEffect(() => {
+    if (!revealKey) return
+    setShowReplies(true)
+    setReplies(null)
+    loadReplies(1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealKey])
+
   // 若回复区已展开，父级回复数变化时自动刷新
   useEffect(() => {
     if (showReplies) {
@@ -467,7 +570,9 @@ function CommentItem({
   }, [comment.reply_count])
 
   async function toggleLike() {
+    if (liking) return
     const was = liked
+    setLiking(true)
     setLiked(!was)
     setLikeCount((n) => Math.max(0, n + (was ? -1 : 1)))
     try {
@@ -477,6 +582,8 @@ function CommentItem({
       setLiked(was)
       setLikeCount(comment.like_count)
       toast.error('操作失败')
+    } finally {
+      setLiking(false)
     }
   }
 
@@ -515,6 +622,8 @@ function CommentItem({
           <div className="mt-3 flex items-center gap-1 flex-wrap">
             <button
               onClick={toggleLike}
+              aria-pressed={liked}
+              aria-label={liked ? `取消点赞，当前 ${likeCount} 个赞` : `点赞，当前 ${likeCount} 个赞`}
               className={clsx(
                 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors',
                 liked
@@ -537,6 +646,7 @@ function CommentItem({
             {canDelete && (
               <button
                 onClick={onDelete}
+                aria-label="删除这条评论"
                 className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors"
               >
                 <Icon name="trash" className="w-3.5 h-3.5" />
@@ -545,15 +655,18 @@ function CommentItem({
             )}
             {replyTotal > 0 && (
               <button
+                disabled={loadingReplies && showReplies}
+                aria-expanded={showReplies}
                 onClick={() => {
                   if (showReplies) {
                     setShowReplies(false)
                   } else {
                     setShowReplies(true)
+                    setReplies(null)
                     loadReplies(1)
                   }
                 }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)] transition-colors ml-1"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)] transition-colors ml-1 disabled:opacity-60"
               >
                 {showReplies ? '收起回复' : `展开 ${replyTotal} 条回复`}
                 <Icon
@@ -576,6 +689,13 @@ function CommentItem({
                     rows={2}
                     maxLength={2000}
                     autoFocus
+                    aria-label={`回复 ${author?.nickname || author?.username || '用户'}`}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault()
+                        onSubmitReply()
+                      }
+                    }}
                     className="input-base w-full resize-y !py-2 !text-[13px]"
                   />
                   <div className="mt-2 flex justify-end gap-2">
@@ -585,6 +705,7 @@ function CommentItem({
                     <button
                       onClick={onSubmitReply}
                       disabled={replySubmitting || !replyContent.trim()}
+                      aria-busy={replySubmitting || undefined}
                       className="btn-primary !py-1.5 !px-3.5 !text-xs"
                     >
                       {replySubmitting ? '发送中...' : '回复'}
@@ -633,6 +754,7 @@ function CommentItem({
                         }}
                         className="text-[var(--color-text-muted)] hover:text-[var(--color-danger)] transition-colors shrink-0 self-start mt-0.5"
                         title="删除回复"
+                        aria-label="删除回复"
                       >
                         <Icon name="trash" className="w-3.5 h-3.5" />
                       </button>
@@ -646,7 +768,8 @@ function CommentItem({
                 <button
                   onClick={() => loadReplies(replyPage + 1)}
                   disabled={loadingReplies}
-                  className="text-xs text-[var(--color-primary)] hover:underline"
+                  aria-busy={loadingReplies || undefined}
+                  className="text-xs text-[var(--color-primary)] hover:underline disabled:opacity-60"
                 >
                   {loadingReplies ? '加载中…' : `还有 ${replyTotal - replies.length} 条回复`}
                 </button>

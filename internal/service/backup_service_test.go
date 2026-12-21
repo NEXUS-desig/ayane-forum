@@ -172,6 +172,37 @@ func TestBackupRetentionProperties(t *testing.T) {
 	}
 }
 
+func TestRunBackupNamesUniqueWithinSameSecond(t *testing.T) {
+	dir := t.TempDir()
+	svc := &BackupService{
+		dir:    dir,
+		keep:   10,
+		logger: slog.Default(),
+		dumpFn: func(ctx context.Context, conn dbConnInfo, w io.Writer) error {
+			_, err := io.WriteString(w, "DUMP-CONTENT")
+			return err
+		},
+	}
+	f1, err := svc.RunBackup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f2, err := svc.RunBackup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f1.Name == f2.Name {
+		t.Fatalf("same-second backups must not overwrite each other: %q", f1.Name)
+	}
+	list, err := svc.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("backup count = %d, want 2", len(list))
+	}
+}
+
 func TestRunBackupWithStubDump(t *testing.T) {
 	dir := t.TempDir()
 	svc := &BackupService{

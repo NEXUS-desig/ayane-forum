@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -12,6 +14,8 @@ import (
 	"forum/internal/repository"
 	apperr "forum/pkg/errors"
 )
+
+const maxCommentRunes = 5000
 
 // CommentService 评论业务服务接口
 type CommentService interface {
@@ -71,6 +75,9 @@ func (s *commentService) Create(ctx context.Context, postID, userID, parentID ui
 	if content == "" {
 		return nil, apperr.ErrBadRequest
 	}
+	if utf8.RuneCountInString(content) > maxCommentRunes {
+		return nil, apperr.New(40001, 400, "评论内容过长（最多 5000 字）")
+	}
 	// 校验帖子存在且未锁定
 	post, err := s.postRepo.GetByID(ctx, postID)
 	if err != nil {
@@ -82,7 +89,7 @@ func (s *commentService) Create(ctx context.Context, postID, userID, parentID ui
 	if post.Status == model.PostStatusLocked {
 		return nil, apperr.New(40302, 400, "帖子已锁定，无法评论")
 	}
-	// 校验父评论存在（若指定）
+	// 校验父评论存在（若指定）。楼中楼为两级结构：回复“回复”时归并到其主楼层
 	if parentID > 0 {
 		parent, err := s.commentRepo.GetByID(ctx, parentID)
 		if err != nil {
@@ -91,14 +98,32 @@ func (s *commentService) Create(ctx context.Context, postID, userID, parentID ui
 		if parent == nil || parent.PostID != postID {
 			return nil, apperr.New(40402, 404, "父评论不存在")
 		}
+		if parent.ParentID != nil {
+			root, err := s.commentRepo.GetByID(ctx, *parent.ParentID)
+			if err != nil {
+				return nil, apperr.ErrInternal
+			}
+			if root == nil || root.PostID != postID {
+				return nil, apperr.New(40402, 404, "父评论不存在")
+			}
+			parentID = root.ID
+		}
 	}
 
 	var c *model.Comment
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		// 锁帖分配楼层
+		// 锁帖分配楼层（FOR UPDATE 串行化同帖评论）
 		floor, err := s.commentRepo.NextFloor(ctx, tx, postID)
 		if err != nil {
 			return err
+		}
+		// 持有帖子行锁后再确认一次状态，避免与“锁定帖子”并发时漏进评论
+		var lockedPost model.Post
+		if err := tx.WithContext(ctx).Select("id", "status").First(&lockedPost, postID).Error; err != nil {
+			return err
+		}
+		if lockedPost.Status == model.PostStatusLocked {
+			return apperr.New(40302, 400, "帖子已锁定，无法评论")
 		}
 		c = &model.Comment{
 			PostID:   postID,
@@ -114,26 +139,35 @@ func (s *commentService) Create(ctx context.Context, postID, userID, parentID ui
 		if err := s.postRepo.UpdateReplyMeta(ctx, tx, postID, userID, time.Now()); err != nil {
 			return err
 		}
-		// 评论者自动订阅该帖子，供 Plan 6 通知系统使用（幂等）
+		// 评论者自动订阅该帖子，供通知系统使用（幂等）
 		if _, err := s.subRepo.SubscribePost(ctx, tx, userID, postID); err != nil {
 			return err
 		}
 		return nil
 	})
 	if err != nil {
+		var appErr *apperr.AppError
+		if errors.As(err, &appErr) {
+			return nil, appErr
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperr.ErrNotFound
+		}
 		s.logger.Error("create comment tx failed", "error", err)
 		return nil, apperr.ErrInternal
 	}
 
 	// 事务外异步触发通知，失败不影响评论
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				s.logger.Error("notifier panic", "error", r)
-			}
+	if s.notifier != nil {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					s.logger.Error("notifier panic", "error", r)
+				}
+			}()
+			s.notifier.OnCommentCreated(context.Background(), postID, userID, c.ID)
 		}()
-		s.notifier.OnCommentCreated(context.Background(), postID, userID, c.ID)
-	}()
+	}
 	if c != nil {
 		s.attachCommentAuthors(ctx, []*model.Comment{c})
 	}
@@ -165,7 +199,7 @@ func (s *commentService) attachCommentAuthors(ctx context.Context, list []*model
 	}
 }
 
-// Delete 删除评论（作者本人或版主及以上）
+// Delete 删除评论（作者本人或版主及以上）；主楼层评论连同子回复一并删除并同步回复计数
 func (s *commentService) Delete(ctx context.Context, userID, commentID uint64) error {
 	c, err := s.commentRepo.GetByID(ctx, commentID)
 	if err != nil {
@@ -183,7 +217,25 @@ func (s *commentService) Delete(ctx context.Context, userID, commentID uint64) e
 			return apperr.ErrForbidden
 		}
 	}
-	if err := s.commentRepo.Delete(ctx, commentID); err != nil {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		n, err := s.commentRepo.DeleteWithReplies(ctx, tx, commentID)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return apperr.ErrNotFound
+		}
+		if err := s.postRepo.DecrementReplyCount(ctx, tx, c.PostID, int(n)); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		var appErr *apperr.AppError
+		if errors.As(err, &appErr) {
+			return appErr
+		}
+		s.logger.Error("delete comment tx failed", "error", err, "comment_id", commentID)
 		return apperr.ErrInternal
 	}
 	// 落审计：target_type 用 post（spec 仅定义 4 类），target_id 用帖子 ID，
@@ -209,6 +261,13 @@ func (s *commentService) ListByPost(ctx context.Context, postID, viewerID uint64
 	if size <= 0 || size > 100 {
 		size = 20
 	}
+	post, err := s.postRepo.GetByID(ctx, postID)
+	if err != nil {
+		return nil, 0, apperr.ErrInternal
+	}
+	if post == nil {
+		return nil, 0, apperr.ErrNotFound
+	}
 	list, total, err := s.commentRepo.ListByPost(ctx, postID, page, size)
 	if err != nil {
 		return nil, 0, err
@@ -226,6 +285,13 @@ func (s *commentService) ListReplies(ctx context.Context, parentID, viewerID uin
 	if size <= 0 || size > 100 {
 		size = 20
 	}
+	parent, err := s.commentRepo.GetByID(ctx, parentID)
+	if err != nil {
+		return nil, 0, apperr.ErrInternal
+	}
+	if parent == nil {
+		return nil, 0, apperr.ErrNotFound
+	}
 	list, total, err := s.commentRepo.ListReplies(ctx, parentID, page, size)
 	if err != nil {
 		return nil, 0, err
@@ -240,18 +306,21 @@ func (s *commentService) attachCommentMeta(ctx context.Context, list []*model.Co
 	if len(list) == 0 {
 		return
 	}
+	ids := make([]uint64, 0, len(list))
+	for _, c := range list {
+		ids = append(ids, c.ID)
+	}
 	if viewerID > 0 && s.likeRepo != nil {
-		for _, c := range list {
-			if liked, err := s.likeRepo.IsCommentLiked(ctx, viewerID, c.ID); err == nil {
-				c.Liked = liked
+		liked, err := s.likeRepo.LikedCommentIDs(ctx, viewerID, ids)
+		if err != nil {
+			s.logger.Warn("batch load comment likes failed", "error", err)
+		} else {
+			for _, c := range list {
+				c.Liked = liked[c.ID]
 			}
 		}
 	}
 	if withReplyCount {
-		ids := make([]uint64, 0, len(list))
-		for _, c := range list {
-			ids = append(ids, c.ID)
-		}
 		counts, err := s.commentRepo.CountRepliesByParents(ctx, ids)
 		if err != nil {
 			s.logger.Warn("count comment replies failed", "error", err)

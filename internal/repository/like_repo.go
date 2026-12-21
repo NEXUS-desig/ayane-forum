@@ -24,6 +24,8 @@ type LikeRepository interface {
 	// UnlikeComment 取消点赞评论，幂等。
 	UnlikeComment(ctx context.Context, tx *gorm.DB, userID, commentID uint64) (bool, error)
 	IsCommentLiked(ctx context.Context, userID, commentID uint64) (bool, error)
+	// LikedCommentIDs 批量查询用户点赞过的评论集合，避免评论列表 N+1
+	LikedCommentIDs(ctx context.Context, userID uint64, commentIDs []uint64) (map[uint64]bool, error)
 }
 
 type likeRepository struct {
@@ -106,4 +108,21 @@ func (r *likeRepository) IsCommentLiked(ctx context.Context, userID, commentID u
 		return false, err
 	}
 	return count > 0, nil
+}
+
+func (r *likeRepository) LikedCommentIDs(ctx context.Context, userID uint64, commentIDs []uint64) (map[uint64]bool, error) {
+	out := make(map[uint64]bool, len(commentIDs))
+	if len(commentIDs) == 0 {
+		return out, nil
+	}
+	var ids []uint64
+	if err := r.db.WithContext(ctx).Model(&model.CommentLike{}).
+		Where("user_id = ? AND comment_id IN ?", userID, commentIDs).
+		Pluck("comment_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
 }

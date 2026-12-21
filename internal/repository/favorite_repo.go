@@ -68,8 +68,10 @@ func (r *favoriteRepository) IsFavorited(ctx context.Context, userID, postID uin
 // 软删除的帖子（posts.deleted_at IS NULL）不返回。
 func (r *favoriteRepository) ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error) {
 	var total int64
-	if err := r.db.WithContext(ctx).Model(&model.PostFavorite{}).
-		Where("user_id = ?", userID).Count(&total).Error; err != nil {
+	// 总数与列表口径一致：排除已软删除的帖子
+	if err := r.db.WithContext(ctx).Table("post_favorites").
+		Joins("JOIN posts ON posts.id = post_favorites.post_id AND posts.deleted_at IS NULL").
+		Where("post_favorites.user_id = ?", userID).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var list []*model.Post

@@ -70,5 +70,5 @@ func (r *categoryRepository) IncrementCount(ctx context.Context, tx *gorm.DB, id
 		db = tx
 	}
 	return db.WithContext(ctx).Model(&model.Category{}).Where("id = ?", id).
-		UpdateColumn("post_count", gorm.Expr("post_count + ?", delta)).Error
+		UpdateColumn("post_count", gorm.Expr("CASE WHEN post_count + ? < 0 THEN 0 ELSE post_count + ? END", delta, delta)).Error
 }

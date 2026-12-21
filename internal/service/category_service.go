@@ -107,6 +107,14 @@ func (s *categoryService) Delete(ctx context.Context, id uint64) error {
 	if c == nil {
 		return apperr.ErrNotFound
 	}
+	// 版块下仍有未删除帖子时拒绝删除，避免帖子变成无归属的孤儿数据
+	var postCount int64
+	if err := s.db.WithContext(ctx).Model(&model.Post{}).Where("category_id = ?", id).Count(&postCount).Error; err != nil {
+		return apperr.ErrInternal
+	}
+	if postCount > 0 {
+		return apperr.New(40901, 409, "版块下仍有帖子，无法删除")
+	}
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return apperr.ErrInternal
 	}

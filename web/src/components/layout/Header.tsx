@@ -22,6 +22,7 @@ export default function Header() {
   const toggleTheme = useUiStore((s) => s.toggleTheme)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
   const totalMsgUnread = messageUnread + groupUnread
 
   useEffect(() => {
@@ -31,7 +32,10 @@ export default function Header() {
       }
     }
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape' && menuOpen) {
+        setMenuOpen(false)
+        menuButtonRef.current?.focus()
+      }
     }
     document.addEventListener('mousedown', onClick)
     document.addEventListener('keydown', onKey)
@@ -39,7 +43,7 @@ export default function Header() {
       document.removeEventListener('mousedown', onClick)
       document.removeEventListener('keydown', onKey)
     }
-  }, [])
+  }, [menuOpen])
 
   async function handleLogout() {
     try {
@@ -63,8 +67,8 @@ export default function Header() {
           <button
             onClick={toggleTheme}
             className="icon-btn"
-            title={theme === 'dark' ? '切换到浅色' : '切换到深色'}
-            aria-label="切换主题"
+            title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+            aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
           >
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} className="w-[18px] h-[18px]" />
           </button>
@@ -75,18 +79,28 @@ export default function Header() {
                 <Icon name="plus" className="w-4 h-4" strokeWidth={2} />
                 发帖
               </Link>
-              <Link to="/notifications" className="relative icon-btn ml-0.5" title="通知" aria-label="通知">
+              <Link
+                to="/notifications"
+                className="relative icon-btn ml-0.5"
+                title={unreadCount > 0 ? `通知，${unreadCount} 条未读` : '通知'}
+                aria-label={unreadCount > 0 ? `通知，${unreadCount} 条未读` : '通知'}
+              >
                 <Icon name="bell" className="w-[19px] h-[19px]" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 badge-count">
+                  <span className="absolute -top-0.5 -right-0.5 badge-count" aria-hidden>
                     {unreadCount > 99 ? '99+' : unreadCount}
                   </span>
                 )}
               </Link>
-              <Link to="/chat" className="relative icon-btn hidden sm:inline-flex" title="消息" aria-label="消息">
+              <Link
+                to="/chat"
+                className="relative icon-btn hidden sm:inline-flex"
+                title={totalMsgUnread > 0 ? `消息，${totalMsgUnread} 条未读` : '消息'}
+                aria-label={totalMsgUnread > 0 ? `消息，${totalMsgUnread} 条未读` : '消息'}
+              >
                 <Icon name="chat" className="w-[19px] h-[19px]" />
                 {totalMsgUnread > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 badge-count">
+                  <span className="absolute -top-0.5 -right-0.5 badge-count" aria-hidden>
                     {totalMsgUnread > 99 ? '99+' : totalMsgUnread}
                   </span>
                 )}
@@ -94,10 +108,13 @@ export default function Header() {
 
               <div className="relative ml-1" ref={menuRef}>
                 <button
+                  ref={menuButtonRef}
                   onClick={() => setMenuOpen((v) => !v)}
                   className="flex items-center gap-2 rounded-[11px] p-1 pr-1.5 hover:bg-[var(--color-bg-hover)] transition-colors"
                   aria-haspopup="menu"
                   aria-expanded={menuOpen}
+                  aria-label="打开用户菜单"
+                  title={user?.nickname || user?.username || '用户菜单'}
                 >
                   <Avatar user={user} size={32} />
                   <span className="hidden md:block text-[13px] font-semibold max-w-[96px] truncate">
@@ -110,6 +127,7 @@ export default function Header() {
                   <div
                     className="absolute right-0 mt-2 w-60 rounded-[14px] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] shadow-[0_24px_60px_-16px_rgba(0,0,0,.55)] overflow-hidden page-enter"
                     role="menu"
+                    aria-label="用户菜单"
                   >
                     <div className="px-4 py-3.5 border-b border-[var(--color-border)] flex items-center gap-3">
                       <Avatar user={user} size={40} />

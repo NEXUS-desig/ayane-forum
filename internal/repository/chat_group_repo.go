@@ -30,8 +30,9 @@ type ChatGroupRepository interface {
 	ListMessages(ctx context.Context, groupID uint64, page, size int) ([]*model.ChatGroupMessage, int64, error)
 	// GetMessageByID 按 id 查询单条群消息（撤回时用）
 	GetMessageByID(ctx context.Context, id uint64) (*model.ChatGroupMessage, error)
-	// RecallMessage 将群消息标记为已撤回（设置 recalled_at = now）
-	RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) error
+	// RecallMessage 将群消息标记为已撤回（设置 recalled_at = now）。
+	// 仅当消息此前未撤回时生效，返回 true 表示本次实际撤回。
+	RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) (bool, error)
 	// GetLastMessages 批量获取多个群的最后一条消息，返回 map[groupID]*ChatGroupMessage
 	GetLastMessages(ctx context.Context, groupIDs []uint64) (map[uint64]*model.ChatGroupMessage, error)
 	CountMessages(ctx context.Context, groupID uint64) (int64, error)
@@ -91,7 +92,7 @@ func (r *chatGroupRepository) UpdateGroupLastMessageAt(ctx context.Context, tx *
 
 func (r *chatGroupRepository) IncrementMemberCount(ctx context.Context, tx *gorm.DB, id uint64, delta int) error {
 	return r.txDB(tx).WithContext(ctx).Model(&model.ChatGroup{}).Where("id = ?", id).
-		UpdateColumn("member_count", gorm.Expr("member_count + ?", delta)).Error
+		UpdateColumn("member_count", gorm.Expr("CASE WHEN member_count + ? < 0 THEN 0 ELSE member_count + ? END", delta, delta)).Error
 }
 
 func (r *chatGroupRepository) DeleteGroup(ctx context.Context, tx *gorm.DB, id uint64) error {
@@ -165,8 +166,9 @@ func (r *chatGroupRepository) ListMessages(ctx context.Context, groupID uint64, 
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	// page=1 返回最新一页；页内仍按时间正序，方便前端直接渲染
-	if err := q.Order("created_at DESC").
+	// page=1 返回最新一页；页内仍按时间正序，方便前端直接渲染。
+	// created_at 相同时用 id 兜底，保证分页稳定。
+	if err := q.Order("created_at DESC, id DESC").
 		Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
 		return nil, 0, err
 	}
@@ -187,9 +189,14 @@ func (r *chatGroupRepository) GetMessageByID(ctx context.Context, id uint64) (*m
 	return &m, nil
 }
 
-func (r *chatGroupRepository) RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) error {
-	return r.txDB(tx).WithContext(ctx).Model(&model.ChatGroupMessage{}).Where("id = ?", id).
-		Update("recalled_at", now).Error
+func (r *chatGroupRepository) RecallMessage(ctx context.Context, tx *gorm.DB, id uint64, now time.Time) (bool, error) {
+	res := r.txDB(tx).WithContext(ctx).Model(&model.ChatGroupMessage{}).
+		Where("id = ? AND recalled_at IS NULL", id).
+		Update("recalled_at", now)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // GetLastMessages 批量获取多个群的最后一条消息（按 id 最大）。

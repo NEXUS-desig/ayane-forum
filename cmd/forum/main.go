@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -64,8 +65,8 @@ func main() {
 		&model.ChatGroup{},
 		&model.ChatGroupMember{},
 		&model.ChatGroupMessage{},
-		&model.AuditLog{},    // Plan 9：审计日志
-		&model.UserAvatar{},  // 历史头像
+		&model.AuditLog{},   // Plan 9：审计日志
+		&model.UserAvatar{}, // 历史头像
 	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
 		os.Exit(1)
@@ -118,24 +119,34 @@ func main() {
 	if backupErr != nil {
 		lg.Warn("database backup disabled", "error", backupErr)
 	}
-	backupCtx, backupCancel := context.WithCancel(context.Background())
-	defer backupCancel()
+	// 启动前安全提示（不打印密钥内容）
+	if len(cfg.JWT.Secret) < 32 {
+		lg.Warn("jwt.secret 长度不足 32 位，建议使用强随机密钥")
+	}
+	if cfg.Admin.Password == "请替换为管理员密码" || len(cfg.Admin.Password) < 8 {
+		lg.Warn("admin.password 仍为默认/弱密码，请尽快修改")
+	}
+
+	// 后台任务统一使用可取消的 appCtx（备份、通知清理）
+	appCtx, appCancel := context.WithCancel(context.Background())
+	defer appCancel()
 	if backupSvc != nil {
-		backupSvc.Start(backupCtx)
+		backupSvc.Start(appCtx)
 	}
 
 	r := router.New(router.Deps{
-		DB:        gormDB,
-		Redis:     rdb,
-		Logger:    lg,
-		JWTIssuer: jwtIssuer,
-		Mailer:    mailer,
-		CaptchaMgr: captchaMgr,
+		DB:            gormDB,
+		Redis:         rdb,
+		Logger:        lg,
+		JWTIssuer:     jwtIssuer,
+		Mailer:        mailer,
+		CaptchaMgr:    captchaMgr,
 		AuditSvc:      auditSvc,
 		UploadDir:     cfg.Upload.Dir,
 		UploadMaxSize: cfg.Upload.MaxSize,
 		WebDir:        cfg.Web.Dir,
 		BackupSvc:     backupSvc,
+		ShutdownCtx:   appCtx,
 	})
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
@@ -147,24 +158,32 @@ func main() {
 		MaxHeaderBytes:    1 << 20, // 1MB
 	}
 
+	listenErr := make(chan error, 1)
 	go func() {
 		lg.Info("server starting", "port", cfg.Server.Port)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			lg.Error("listen failed", "error", err)
-			os.Exit(1)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			listenErr <- err
 		}
 	}()
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-	lg.Info("shutting down...")
+	exitCode := 0
+	select {
+	case <-quit:
+		lg.Info("shutting down...")
+	case err := <-listenErr:
+		lg.Error("listen failed", "error", err)
+		exitCode = 1
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		lg.Error("shutdown failed", "error", err)
 	}
+	// 先停止后台任务，再关闭数据库/Redis，避免任务在连接关闭后继续写入
+	appCancel()
 	// 排空审计 channel 中剩余日志后再退出消费 goroutine
 	auditSvc.Close()
 	lg.Info("audit service closed")
@@ -175,4 +194,7 @@ func main() {
 	}
 	_ = rdb.Close()
 	lg.Info("server stopped")
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }

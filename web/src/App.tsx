@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import Layout from './components/layout/Layout'
-import Loading from './components/common/Loading'
+import ScrollToTop from './components/layout/ScrollToTop'
+import { PageLoading } from './components/common/Loading'
 import { RequireAuth, RequireAdmin, RedirectIfAuthed } from './hooks/useAuth'
 import { userApi } from './api/user'
 import { useAuthStore } from './stores/authStore'
@@ -50,11 +51,12 @@ export default function App() {
     }
   }, [isAuthed, user, setUser, clear])
 
-  if (hydrating) return <Loading />
+  if (hydrating) return <PageLoading />
 
   return (
     <BrowserRouter>
-      <Suspense fallback={<Loading />}>
+      <ScrollToTop />
+      <Suspense fallback={<PageLoading label="载入页面" />}>
         <Routes>
           {/* 公开页面 */}
           <Route
@@ -90,6 +92,15 @@ export default function App() {
                 </RequireAuth>
               }
             />
+            <Route
+              path="/post/:id/edit"
+              element={
+                <RequireAuth>
+                  <PostEdit />
+                </RequireAuth>
+              }
+            />
+            {/* 兼容旧链接 */}
             <Route
               path="/post/edit/:id"
               element={

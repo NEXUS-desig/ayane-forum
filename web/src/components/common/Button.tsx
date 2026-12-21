@@ -24,6 +24,7 @@ export default function Button({
   return (
     <button
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={clsx(variants[variant], className)}
       {...rest}
     >

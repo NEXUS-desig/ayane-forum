@@ -1,4 +1,4 @@
-import { forwardRef, type InputHTMLAttributes } from 'react'
+import { forwardRef, useId, type InputHTMLAttributes } from 'react'
 import clsx from 'clsx'
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
@@ -8,19 +8,33 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, hint, className, ...rest }, ref) => {
+  ({ label, error, hint, className, id, ...rest }, ref) => {
+    const autoId = useId()
+    const inputId = id || autoId
+    const messageId = error || hint ? `${inputId}-message` : undefined
     return (
       <div className="w-full">
-        {label && <label className="label">{label}</label>}
+        {label && (
+          <label htmlFor={inputId} className="label">
+            {label}
+          </label>
+        )}
         <input
           ref={ref}
+          id={inputId}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={messageId}
           className={clsx('input-base w-full', error && '!border-[var(--color-danger)]', className)}
           {...rest}
         />
         {error ? (
-          <p className="field-error">{error}</p>
+          <p id={messageId} className="field-error" role="alert">
+            {error}
+          </p>
         ) : hint ? (
-          <p className="field-hint">{hint}</p>
+          <p id={messageId} className="field-hint">
+            {hint}
+          </p>
         ) : null}
       </div>
     )
