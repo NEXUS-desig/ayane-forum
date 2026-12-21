@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -25,9 +26,13 @@ type PostService interface {
 	ListByCategory(ctx context.Context, catID uint64, page, size int) ([]*model.Post, int64, error)
 	ListByUser(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error)
 	ListLatest(ctx context.Context, page, size int) ([]*model.Post, int64, error)
+	// ListFeed 动态流：latest / hot / following
+	ListFeed(ctx context.Context, viewerID uint64, scope string, page, size int) ([]*model.Post, int64, error)
 	UpdateStatus(ctx context.Context, operatorID, postID uint64, status int8) error
 	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
 	SetAudit(audit AuditService)
+	// SetExpService 注入经验服务（可选依赖，未注入则不加经验）
+	SetExpService(exp ExpService)
 }
 
 type postService struct {
@@ -42,11 +47,17 @@ type postService struct {
 	viewSem  chan struct{}
 	logger   *slog.Logger
 	audit    AuditService
+	expSvc   ExpService
 }
 
 // SetAudit 注入审计服务
 func (s *postService) SetAudit(audit AuditService) {
 	s.audit = audit
+}
+
+// SetExpService 注入经验服务
+func (s *postService) SetExpService(exp ExpService) {
+	s.expSvc = exp
 }
 
 // NewPostService 创建帖子服务
@@ -111,6 +122,12 @@ func (s *postService) Create(ctx context.Context, userID, catID uint64, title, c
 		if _, err := s.subRepo.SubscribePost(ctx, tx, userID, p.ID); err != nil {
 			return err
 		}
+		// 发帖经验 +10（ref_id=post_id，唯一索引防重复）
+		if s.expSvc != nil {
+			if _, err := s.expSvc.AwardTx(ctx, tx, userID, 10, model.ExpReasonPostCreate, strconv.FormatUint(p.ID, 10)); err != nil {
+				return err
+			}
+		}
 		post = p
 		return nil
 	})
@@ -167,6 +184,9 @@ func (s *postService) attachPostMeta(ctx context.Context, posts []*model.Post) {
 		}
 		for _, p := range posts {
 			p.Category = byID[p.CategoryID]
+			if c := byID[p.CategoryID]; c != nil {
+				p.Circle = &model.Circle{ID: c.ID, Name: c.Name, Color: c.Color}
+			}
 		}
 	}
 }
@@ -338,6 +358,36 @@ func (s *postService) ListLatest(ctx context.Context, page, size int) ([]*model.
 		size = 20
 	}
 	list, total, err := s.postRepo.ListLatest(ctx, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.attachPostMeta(ctx, list)
+	return list, total, nil
+}
+
+// ListFeed 动态流。scope: latest 最新 / hot 近 30 天热门 / following 关注与圈子。
+func (s *postService) ListFeed(ctx context.Context, viewerID uint64, scope string, page, size int) ([]*model.Post, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 50 {
+		size = 10
+	}
+	var (
+		list  []*model.Post
+		total int64
+		err   error
+	)
+	switch scope {
+	case "", "latest":
+		list, total, err = s.postRepo.ListFeedLatest(ctx, page, size)
+	case "hot":
+		list, total, err = s.postRepo.ListFeedHot(ctx, time.Now().AddDate(0, 0, -30), page, size)
+	case "following":
+		list, total, err = s.postRepo.ListFeedFollowing(ctx, viewerID, page, size)
+	default:
+		return nil, 0, apperr.ErrBadRequest
+	}
 	if err != nil {
 		return nil, 0, err
 	}

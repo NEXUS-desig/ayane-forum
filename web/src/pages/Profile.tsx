@@ -4,6 +4,7 @@ import { userApi, type UserAvatar } from '../api/user'
 import { interactionApi } from '../api/interaction'
 import type { Post } from '../types'
 import { useAuthStore } from '../stores/authStore'
+import { useCommunityStore } from '../stores/communityStore'
 import Input from '../components/common/Input'
 import Empty from '../components/common/Empty'
 import ErrorState from '../components/common/ErrorState'
@@ -11,9 +12,11 @@ import { PostListSkeleton } from '../components/common/Skeleton'
 import Pagination from '../components/common/Pagination'
 import Avatar from '../components/common/Avatar'
 import Icon from '../components/common/Icon'
+import LevelBadge from '../components/common/LevelBadge'
+import ExpProgress from '../components/common/ExpProgress'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatTime } from '../utils/format'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import PostCard from '../components/post/PostCard'
 import clsx from 'clsx'
 
@@ -26,7 +29,13 @@ export default function Profile() {
   const setUser = useAuthStore((s) => s.setUser)
   const location = useLocation()
   const navigate = useNavigate()
+  const checkin = useCommunityStore((s) => s.checkin)
+  const loadCheckin = useCommunityStore((s) => s.loadCheckin)
   useDocumentTitle('个人中心')
+
+  useEffect(() => {
+    void loadCheckin()
+  }, [loadCheckin])
   const initialTab: Tab = location.pathname.endsWith('/favorites')
     ? 'favorites'
     : location.pathname.endsWith('/subscriptions')
@@ -333,6 +342,10 @@ export default function Profile() {
 
   const postCount = user?.post_count || 0
   const displayName = user?.nickname || user?.username || '玩家'
+  const level = checkin?.level ?? user?.level ?? 0
+  const exp = checkin?.exp ?? user?.exp ?? 0
+  const nextLevelExp = checkin?.next_level_exp ?? 100
+  const expProgress = checkin?.progress
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: 'profile', label: '个人资料' },
     { key: 'posts', label: '我的帖子', count: postCount },
@@ -374,6 +387,7 @@ export default function Profile() {
             <div className="flex-1 min-w-0 pb-1">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="display-title text-[24px] sm:text-[28px] truncate">{displayName}</h1>
+                <LevelBadge level={level} />
                 <span className="tag tag-primary">{ROLE_LABEL[user?.role ?? 0]}</span>
               </div>
               <div className="mt-1 flex items-center gap-3 flex-wrap text-xs text-[var(--color-text-muted)]">
@@ -385,19 +399,40 @@ export default function Profile() {
                   </span>
                 )}
               </div>
+              {level > 0 && (
+                <div className="mt-2.5 flex items-center gap-2.5 max-w-[340px]">
+                  <div className="min-w-0 flex-1">
+                    <ExpProgress
+                      compact
+                      showLabel={false}
+                      level={level}
+                      exp={exp}
+                      nextLevelExp={nextLevelExp}
+                      progress={expProgress}
+                    />
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] text-[var(--color-text-muted)] tabular-nums">
+                    Lv.{level} · {exp} / {nextLevelExp} EXP
+                  </span>
+                </div>
+              )}
               {user?.signature && (
                 <p className="mt-2 text-[13px] text-[var(--color-text-secondary)] truncate">{user.signature}</p>
               )}
             </div>
-            <div className="flex gap-2.5 shrink-0 pb-1">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0 pb-1">
               <div className="stat !py-2.5 !px-4 min-w-[92px]">
                 <div className="stat__label">发帖</div>
                 <div className="stat__value !text-[20px] !mt-1">{postCount}</div>
               </div>
+              <Link to={`/user/${user?.id ?? ''}`} className="btn-ghost !py-2 !px-3.5 !text-xs">
+                <Icon name="user" className="w-3.5 h-3.5" />
+                我的主页
+              </Link>
               <button
                 onClick={() => avatarInputRef.current?.click()}
                 disabled={uploadingAvatar}
-                className="btn-outline !py-2 !px-3.5 !text-xs self-center"
+                className="btn-outline !py-2 !px-3.5 !text-xs"
               >
                 <Icon name="image" className="w-3.5 h-3.5" />
                 {uploadingAvatar ? '上传中...' : '更换头像'}

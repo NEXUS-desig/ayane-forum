@@ -1,19 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
 import { useCategoryStore } from '../stores/categoryStore'
 import { useNotifyStore } from '../stores/notifyStore'
-import { postApi } from '../api/post'
-import type { Post } from '../types'
-import PostCard from '../components/post/PostCard'
+import { feedApi } from '../api/community'
+import type { FeedItem, FeedScope } from '../types'
+import FeedCard from '../components/post/FeedCard'
 import Empty from '../components/common/Empty'
 import ErrorState from '../components/common/ErrorState'
-import { PostListSkeleton } from '../components/common/Skeleton'
-import Pagination from '../components/common/Pagination'
+import { Skeleton } from '../components/common/Skeleton'
 import Icon from '../components/common/Icon'
+import SegTabs, { type SegTabItem } from '../components/common/SegTabs'
+import CircleMark from '../components/community/CircleMark'
+import JoinCircleButton from '../components/community/JoinCircleButton'
+import CheckinCard from '../components/community/CheckinCard'
+import LeaderboardPanel from '../components/community/LeaderboardPanel'
 import { formatCount } from '../utils/format'
 
 const PAGE_SIZE = 10
+
+const SCOPE_TABS: SegTabItem<FeedScope>[] = [
+  { value: 'latest', label: '最新' },
+  { value: 'hot', label: '热门' },
+  { value: 'following', label: '关注' },
+]
 
 function GuestLanding() {
   const features = [
@@ -147,63 +157,88 @@ function GuestLanding() {
   )
 }
 
+/** 登录后首页：社区动态流 + 圈子导航 + 签到 / 排行榜。 */
 function Dashboard() {
   const user = useAuthStore((s) => s.user)
+  const unreadCount = useNotifyStore((s) => s.unreadCount)
+  const msgUnread = useNotifyStore((s) => s.messageUnread) + useNotifyStore((s) => s.groupUnread)
   const categories = useCategoryStore((s) => s.categories)
   const categoriesLoading = useCategoryStore((s) => s.loading)
   const categoriesError = useCategoryStore((s) => s.error)
   const loadCategories = useCategoryStore((s) => s.load)
-  const unreadCount = useNotifyStore((s) => s.unreadCount)
-  const msgUnread = useNotifyStore((s) => s.messageUnread) + useNotifyStore((s) => s.groupUnread)
 
-  const [posts, setPosts] = useState<Post[] | null>(null)
-  const [total, setTotal] = useState(0)
+  const [scope, setScope] = useState<FeedScope>('latest')
+  const [items, setItems] = useState<FeedItem[] | null>(null)
   const [page, setPage] = useState(1)
-  const [latestError, setLatestError] = useState(false)
-  const [myTotal, setMyTotal] = useState<number | null>(null)
-  const latestReqRef = useRef(0)
+  const [total, setTotal] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
+  const [feedError, setFeedError] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [moreError, setMoreError] = useState(false)
+  const feedReqRef = useRef(0)
+  const moreReqRef = useRef(0)
 
   useEffect(() => {
-    loadCategories()
+    void loadCategories(true)
   }, [loadCategories])
 
-  const loadLatest = useCallback(
-    async (target = page) => {
-      const req = ++latestReqRef.current
-      setPosts(null)
-      setLatestError(false)
-      try {
-        const res = await postApi.listLatest(target, PAGE_SIZE)
-        if (req !== latestReqRef.current) return
-        setPosts(res.data.list || [])
-        setTotal(res.data.total)
-      } catch {
-        if (req !== latestReqRef.current) return
-        setLatestError(true)
-        setPosts([])
-      }
-    },
-    [page],
-  )
+  function loadFeed(targetScope: FeedScope, targetPage = 1) {
+    const req = ++feedReqRef.current
+    moreReqRef.current++
+    setScope(targetScope)
+    setPage(targetPage)
+    setItems(null)
+    setFeedError(false)
+    setMoreError(false)
+    setLoadingMore(false)
+    feedApi
+      .list(targetScope, targetPage, PAGE_SIZE)
+      .then((res) => {
+        if (req !== feedReqRef.current) return
+        setItems(res.data.items || [])
+        setTotal(res.data.total || 0)
+        setTotalPages(res.data.total_pages || 1)
+      })
+      .catch(() => {
+        if (req !== feedReqRef.current) return
+        setFeedError(true)
+        setItems([])
+      })
+  }
 
   useEffect(() => {
-    loadLatest(page)
+    loadFeed('latest', 1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page])
-
-  useEffect(() => {
-    postApi
-      .listByUser(1, 1)
-      .then((res) => setMyTotal(res.data.total))
-      .catch(() => setMyTotal(null))
   }, [])
 
-  function changePage(next: number) {
-    setPage(next)
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    window.setTimeout(() => {
-      document.getElementById('latest-threads')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
-    }, 0)
+  function changeScope(next: FeedScope) {
+    if (next === scope && items !== null) return
+    loadFeed(next, 1)
+  }
+
+  async function loadMore() {
+    if (!items || loadingMore || moreError || page >= totalPages) return
+    const next = page + 1
+    const req = ++moreReqRef.current
+    const scopeReq = feedReqRef.current
+    setLoadingMore(true)
+    setMoreError(false)
+    try {
+      const res = await feedApi.list(scope, next, PAGE_SIZE)
+      if (scopeReq !== feedReqRef.current || req !== moreReqRef.current) return
+      setItems((prev) => {
+        const existing = prev || []
+        const seen = new Set(existing.map((p) => p.id))
+        return [...existing, ...(res.data.items || []).filter((p) => !seen.has(p.id))]
+      })
+      setPage(next)
+      setTotal(res.data.total || total)
+      setTotalPages(res.data.total_pages || totalPages)
+    } catch {
+      if (scopeReq === feedReqRef.current) setMoreError(true)
+    } finally {
+      if (scopeReq === feedReqRef.current) setLoadingMore(false)
+    }
   }
 
   const now = new Date()
@@ -214,208 +249,263 @@ function Dashboard() {
   const totalUnread = unreadCount + msgUnread
   const displayName = user?.nickname || user?.username || '玩家'
 
-  return (
-    <div className="page-enter space-y-8">
-      {/* Greeting banner */}
-      <section className="panel relative overflow-hidden grid-paper">
-        <div className="absolute right-0 top-0 bottom-0 w-[46%] hidden md:block pointer-events-none overflow-hidden">
-          <div className="absolute -right-16 -top-24 w-72 h-72 rounded-full border border-[var(--color-primary)]/25" />
-          <div className="absolute -right-6 -top-10 w-48 h-48 rounded-full border border-[var(--color-primary)]/40" />
-          <div className="absolute right-10 top-8 w-16 h-16 rounded-full border-2 border-[var(--color-accent)]/60" />
-        </div>
-        <div className="relative p-6 sm:p-8 flex flex-col lg:flex-row lg:items-end justify-between gap-7">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2.5 mb-3">
-              <span className="eyebrow">{dateLabel}</span>
-              <span className="w-1 h-1 rounded-full bg-[var(--color-text-muted)]" />
-              <span className="eyebrow-muted">{weekday}</span>
-              <span className="w-1 h-1 rounded-full bg-[var(--color-text-muted)]" />
-              <span className="eyebrow-muted">AYANE FORUM</span>
-            </div>
-            <h1 className="display-title text-[30px] sm:text-[38px]">
-              {greeting}，<span className="text-[var(--color-primary)]">{displayName}</span>
-            </h1>
-            <p className="mt-3 text-sm text-[var(--color-text-secondary)] max-w-[46ch] leading-relaxed">
-              看看社区里最近在聊什么，或者把你想说的话写成一篇新帖子。
-            </p>
-            <div className="mt-6 flex flex-wrap gap-2.5">
-              <Link to="/post/new" className="btn-primary">
-                <Icon name="plus" className="w-4 h-4" strokeWidth={2} />
-                发布新帖
+  function renderScopeEmpty() {
+    if (scope === 'following') {
+      return (
+        <Empty
+          title="关注流暂时空空的"
+          description="去圈子广场逛逛，或关注几位活跃的玩家，他们的新帖会出现在这里。"
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link to="/circles" className="btn-primary !py-2 !px-4 !text-xs">
+                <Icon name="compass" className="w-3.5 h-3.5" />
+                去圈子广场
               </Link>
-              <Link to="/chat" className="btn-outline">
-                <Icon name="chat" className="w-4 h-4" />
-                查看消息
+              <Link to="/leaderboard" className="btn-outline !py-2 !px-4 !text-xs">
+                <Icon name="trophy" className="w-3.5 h-3.5" />
+                看看排行榜
               </Link>
             </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5 shrink-0 w-full lg:w-auto">
-            <div className="stat !bg-[var(--color-bg-surface)]/80">
-              <div className="stat__label">我的帖子</div>
-              <div className="stat__value">{myTotal === null ? '—' : formatCount(myTotal)}</div>
-            </div>
-            <div className="stat !bg-[var(--color-bg-surface)]/80">
-              <div className="stat__label">版块</div>
-              <div className="stat__value">{formatCount(categories.length)}</div>
-            </div>
-            <div className="stat !bg-[var(--color-bg-surface)]/80">
-              <div className="stat__label">未读</div>
-              <div className={`stat__value ${totalUnread > 0 ? '!text-[var(--color-primary)]' : ''}`}>
-                {formatCount(totalUnread)}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Categories */}
-      <section>
-        <div className="section-head">
-          <div>
-            <div className="eyebrow mb-1.5">// CHANNELS</div>
-            <h2 className="section-title">选择版块</h2>
-          </div>
-          <span className="eyebrow-muted hidden sm:block">{String(categories.length).padStart(2, '0')} CHANNELS</span>
-        </div>
-        {categoriesLoading && categories.length === 0 ? (
-          <div className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-3" role="status" aria-label="正在加载版块">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="category-card">
-                <div className="skeleton h-3 w-8 rounded" />
-                <div className="space-y-2">
-                  <div className="skeleton h-4 w-24 rounded" />
-                  <div className="skeleton h-3 w-full rounded" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : categoriesError && categories.length === 0 ? (
-          <div className="panel">
-            <ErrorState compact title="版块加载失败" description="暂时无法获取版块列表。" onRetry={() => loadCategories(true)} />
-          </div>
-        ) : categories.length === 0 ? (
-          <div className="panel">
-            <Empty title="还没有版块" description="管理员创建版块后会显示在这里" />
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-3">
-            {categories.map((cat, i) => (
-              <Link key={cat.id} to={`/category/${cat.id}`} className="category-card group">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="font-mono text-[11px] text-[var(--color-primary)] tracking-widest">
-                    {String(i + 1).padStart(2, '0')}
-                  </span>
-                  <Icon name="arrow-up-right" className="category-card__arrow w-[18px] h-[18px]" />
-                </div>
-                <div>
-                  <h3 className="text-[16px] font-bold tracking-tight mb-1.5">{cat.name}</h3>
-                  <p className="text-xs leading-relaxed text-[var(--color-text-secondary)] line-clamp-2 min-h-[2.6em]">
-                    {cat.description || '暂无简介'}
-                  </p>
-                  <div className="mt-3 pt-3 border-t border-[var(--color-border)] flex items-center justify-between font-mono text-[10.5px] text-[var(--color-text-muted)]">
-                    <span>帖子 {cat.post_count}</span>
-                    <span className="hidden text-[var(--color-text-secondary)] transition-colors group-hover:text-[var(--color-primary)] sm:inline">
-                      进入版块
-                    </span>
-                  </div>
-                </div>
-              </Link>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Latest + side */}
-      <section id="latest-threads" className="grid scroll-mt-20 xl:grid-cols-[minmax(0,1fr)_300px] gap-6 items-start">
-        <div>
-          <div className="section-head">
-            <div>
-              <div className="eyebrow mb-1.5">// LATEST THREADS</div>
-              <h2 className="section-title">最新讨论</h2>
-            </div>
-            <Link to="/post/new" className="btn-ghost text-xs">
+          }
+        />
+      )
+    }
+    if (scope === 'hot') {
+      return (
+        <Empty
+          title="热门榜暂时没有帖子"
+          description="等讨论热起来，或者现在就发一篇，成为今天的热门。"
+          action={
+            <Link to="/post/new" className="btn-primary !py-2 !px-4 !text-xs">
               <Icon name="plus" className="w-3.5 h-3.5" />
-              发帖
+              发布新帖
             </Link>
+          }
+        />
+      )
+    }
+    return (
+      <Empty
+        title="还没有动态"
+        description="社区里静悄悄的，成为第一个发帖的人吧。"
+        action={
+          <Link to="/post/new" className="btn-primary !py-2 !px-4 !text-xs">
+            <Icon name="plus" className="w-3.5 h-3.5" />
+            发布新帖
+          </Link>
+        }
+      />
+    )
+  }
+
+  return (
+    <div className="page-enter space-y-5">
+      {/* 顶部问候条 */}
+      <section className="panel relative overflow-hidden grid-paper px-5 sm:px-7 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="relative min-w-0">
+          <div className="eyebrow flex items-center gap-2 mb-1.5">
+            <span className="dot text-[var(--color-accent-online)]" aria-hidden />
+            // COMMUNITY FEED · {dateLabel} {weekday}
           </div>
-          {posts === null ? (
-            <PostListSkeleton rows={5} />
-          ) : latestError ? (
-            <div className="panel">
-              <ErrorState
-                title="讨论列表加载失败"
-                description="可能是网络波动，帖子的内容还在原处。"
-                onRetry={() => loadLatest()}
-              />
-            </div>
-          ) : posts.length === 0 ? (
-            <div className="panel">
-              <Empty
-                title="还没有帖子"
-                description="成为第一个发帖的人吧"
-                action={
-                  <Link to="/post/new" className="btn-primary">
-                    发布第一篇帖子
-                  </Link>
-                }
-              />
-            </div>
-          ) : (
-            <div className="panel overflow-hidden">
-              {posts.map((p, i) => (
-                <PostCard key={p.id} post={p} showCategory index={(page - 1) * PAGE_SIZE + i} />
-              ))}
-              <Pagination page={page} total={total} size={PAGE_SIZE} onChange={changePage} />
-            </div>
-          )}
+          <h1 className="display-title text-[24px] sm:text-[30px] leading-tight">
+            {greeting}，<span className="text-[var(--color-primary)]">{displayName}</span>
+          </h1>
+          <p className="mt-1.5 text-[13px] text-[var(--color-text-secondary)] max-w-[52ch] leading-relaxed">
+            看看社区里最近在聊什么，或者把你的想法写成一篇新帖子。
+            {totalUnread > 0 && (
+              <span className="ml-2 text-[var(--color-text-muted)]">· {totalUnread} 条未读消息</span>
+            )}
+          </p>
         </div>
-
-        <aside className="space-y-4 xl:sticky xl:top-20">
-          <div className="panel p-5">
-            <div className="eyebrow-muted mb-4">// QUICK ACCESS</div>
-            <div className="space-y-1">
-              <Link to="/profile" className="nav-item !py-2.5">
-                <Icon name="user" className="w-4 h-4" />
-                <span className="flex-1">个人中心</span>
-                <Icon name="chevron-right" className="w-3.5 h-3.5 opacity-50" />
-              </Link>
-              <Link to="/profile/favorites" className="nav-item !py-2.5">
-                <Icon name="star" className="w-4 h-4" />
-                <span className="flex-1">我的收藏</span>
-                <Icon name="chevron-right" className="w-3.5 h-3.5 opacity-50" />
-              </Link>
-              <Link to="/notifications" className="nav-item !py-2.5">
-                <Icon name="bell" className="w-4 h-4" />
-                <span className="flex-1">通知中心</span>
-                {unreadCount > 0 && <span className="badge-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}
-              </Link>
-              <Link to="/chat" className="nav-item !py-2.5">
-                <Icon name="chat" className="w-4 h-4" />
-                <span className="flex-1">私信与群聊</span>
-                {msgUnread > 0 && <span className="badge-count">{msgUnread > 99 ? '99+' : msgUnread}</span>}
-              </Link>
-              {user && user.role >= 2 && (
-                <Link to="/admin" className="nav-item !py-2.5">
-                  <Icon name="shield" className="w-4 h-4" />
-                  <span className="flex-1">管理后台</span>
-                  <Icon name="chevron-right" className="w-3.5 h-3.5 opacity-50" />
-                </Link>
-              )}
-            </div>
-          </div>
-
-          <div className="panel p-5 relative overflow-hidden hatch">
-            <div className="eyebrow mb-2">// NOTICE</div>
-            <p className="text-[13px] leading-relaxed text-[var(--color-text-secondary)]">
-              友善讨论，不发广告，不剧透不引战。好的帖子值得被认真回复。
-            </p>
-            <div className="mt-4 font-mono text-[10px] tracking-widest text-[var(--color-text-muted)]">
-              AYANE FORUM · COMMUNITY RULES
-            </div>
-          </div>
-        </aside>
+        <div className="flex items-center gap-2 shrink-0 relative">
+          <Link to="/post/new" className="btn-primary !py-2.5">
+            <Icon name="plus" className="w-4 h-4" strokeWidth={2} />
+            发布新帖
+          </Link>
+        </div>
       </section>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_288px] xl:grid-cols-[228px_minmax(0,1fr)_292px] items-start">
+        {/* 中栏：动态流 */}
+        <section className="order-1 min-w-0 xl:order-2" aria-label="社区动态流">
+          <div className="panel overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-4 pb-3 border-b border-[var(--color-border)] flex-wrap">
+              <div>
+                <div className="eyebrow mb-1">// FEED</div>
+                <h2 className="text-[17px] sm:text-[19px] font-bold tracking-tight">社区动态</h2>
+              </div>
+              <SegTabs
+                items={SCOPE_TABS}
+                value={scope}
+                onChange={changeScope}
+                ariaLabel="动态流范围"
+              />
+            </div>
+
+            {items === null ? (
+              <div
+                role="status"
+                aria-label="正在加载动态流"
+                className="divide-y divide-[var(--color-border)]"
+              >
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="flex items-start gap-3 px-[18px] py-[16px]">
+                    <Skeleton className="h-10 w-10 rounded-[11px] shrink-0" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="h-3 w-20" />
+                        <Skeleton className="h-4 w-10 rounded" />
+                        <Skeleton className="ml-auto h-3 w-14" />
+                      </div>
+                      <Skeleton className={i % 2 === 0 ? 'h-4 w-4/5' : 'h-4 w-3/5'} />
+                      <Skeleton className="h-3 w-full" />
+                      <Skeleton className="h-3 w-2/3" />
+                      <div className="flex gap-3 pt-1">
+                        <Skeleton className="h-3 w-10" />
+                        <Skeleton className="h-3 w-10" />
+                        <Skeleton className="h-3 w-10" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <span className="sr-only">加载中…</span>
+              </div>
+            ) : feedError ? (
+              <ErrorState
+                title="动态流加载失败"
+                description="可能是网络波动，请稍后重试。"
+                onRetry={() => loadFeed(scope, 1)}
+              />
+            ) : items.length === 0 ? (
+              renderScopeEmpty()
+            ) : (
+              <>
+                <div className="divide-y divide-[var(--color-border)]">
+                  {items.map((item) => (
+                    <FeedCard key={`${scope}-${item.id}`} post={item} />
+                  ))}
+                </div>
+                <div className="px-4 py-4 border-t border-[var(--color-border)] flex flex-col items-center gap-2">
+                  {moreError && (
+                    <p className="text-xs text-[var(--color-danger)]" role="alert">
+                      加载更多失败，请重试。
+                    </p>
+                  )}
+                  {page < totalPages ? (
+                    <button
+                      type="button"
+                      onClick={loadMore}
+                      disabled={loadingMore}
+                      aria-busy={loadingMore || undefined}
+                      className="btn-outline !px-5 !py-2 !text-xs w-full sm:w-auto min-w-[160px]"
+                    >
+                      {loadingMore ? (
+                        <span
+                          className="h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Icon name="chevron-down" className="w-3.5 h-3.5" />
+                      )}
+                      {loadingMore ? '加载中…' : moreError ? '重新加载' : '加载更多'}
+                    </button>
+                  ) : (
+                    <span className="font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--color-text-muted)]">
+                      — END OF FEED · 共 {formatCount(total)} 条 —
+                    </span>
+                  )}
+                  <span className="text-[11px] text-[var(--color-text-muted)]">
+                    已显示 {items.length} / {total} 条动态
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* 右栏：签到 + 排行榜 */}
+        <aside className="order-2 min-w-0 space-y-5 xl:order-3" aria-label="签到与排行榜">
+          <CheckinCard />
+          <LeaderboardPanel limit={5} compact showAllLink />
+        </aside>
+
+        {/* 左栏：圈子导航 */}
+        <aside className="order-3 min-w-0 lg:col-span-2 xl:col-span-1 xl:order-1 xl:sticky xl:top-20" aria-label="圈子导航">
+          <section className="panel overflow-hidden">
+            <div className="px-4 pt-4 pb-3 border-b border-[var(--color-border)] flex items-center justify-between gap-2">
+              <div>
+                <div className="eyebrow mb-1">// CIRCLES</div>
+                <h2 className="text-[15px] font-bold tracking-tight">我的圈子</h2>
+              </div>
+              <Link
+                to="/circles"
+                className="shrink-0 inline-flex items-center gap-0.5 text-xs text-[var(--color-primary)] hover:underline underline-offset-2"
+              >
+                广场
+                <Icon name="chevron-right" className="w-3 h-3" />
+              </Link>
+            </div>
+
+            {categoriesLoading && categories.length === 0 ? (
+              <div role="status" aria-label="正在加载圈子" className="p-3 space-y-2">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-2.5 px-1 py-1.5">
+                    <Skeleton className="h-6 w-6 rounded-[8px] shrink-0" />
+                    <Skeleton className={i % 2 ? 'h-3.5 w-20' : 'h-3.5 w-28'} />
+                  </div>
+                ))}
+                <span className="sr-only">加载中…</span>
+              </div>
+            ) : categoriesError && categories.length === 0 ? (
+              <ErrorState
+                compact
+                title="圈子加载失败"
+                description="暂时无法获取圈子列表。"
+                onRetry={() => void loadCategories(true)}
+              />
+            ) : categories.length === 0 ? (
+              <p className="px-4 py-6 text-center text-xs text-[var(--color-text-muted)]">还没有圈子</p>
+            ) : (
+              <ul className="p-2 space-y-0.5 lg:grid lg:grid-cols-2 lg:gap-x-3 xl:block xl:space-y-0.5">
+                {categories.map((c) => (
+                  <li key={c.id} className="flex items-center gap-1 min-w-0">
+                    <Link
+                      to={`/category/${c.id}`}
+                      className="min-w-0 flex-1 flex items-center gap-2.5 rounded-[9px] px-2 py-2 transition-colors hover:bg-[var(--color-bg-hover)]"
+                    >
+                      <CircleMark name={c.name} color={c.color} id={c.id} size={26} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-[var(--color-text-primary)]">
+                          {c.name}
+                        </span>
+                        <span className="block font-mono text-[10px] text-[var(--color-text-muted)] tabular-nums">
+                          {c.member_count ?? 0} 成员
+                        </span>
+                      </span>
+                    </Link>
+                    <JoinCircleButton
+                      category={c}
+                      size="sm"
+                      className="!px-2 !py-1 !text-[10.5px] !rounded-[7px]"
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="border-t border-[var(--color-border)] px-4 py-2.5">
+              <Link
+                to="/circles"
+                className="flex items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-primary)]"
+              >
+                <Icon name="compass" className="w-3.5 h-3.5" />
+                圈子广场
+                <Icon name="arrow-up-right" className="w-3 h-3" />
+              </Link>
+            </div>
+          </section>
+        </aside>
+      </div>
     </div>
   )
 }

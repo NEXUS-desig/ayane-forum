@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, useCallback, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { conversationApi, groupApi } from '../api/chat'
 import { useAuthStore } from '../stores/authStore'
@@ -593,11 +594,30 @@ export default function Chat() {
                   </button>
                   {activeConv ? (
                     <>
-                      <Avatar user={activeConv.other_user} size={32} />
+                      {activeConv.other_user?.id ? (
+                        <Link
+                          to={`/user/${activeConv.other_user.id}`}
+                          className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                          aria-label={`查看 ${activeConv.other_user.nickname || activeConv.other_user.username} 的主页`}
+                        >
+                          <Avatar user={activeConv.other_user} size={32} />
+                        </Link>
+                      ) : (
+                        <Avatar user={activeConv.other_user} size={32} />
+                      )}
                       <div className="min-w-0">
-                        <div className="text-[13.5px] font-semibold text-[var(--color-text-primary)] truncate leading-tight">
-                          {activeConv.other_user?.nickname || activeConv.other_user?.username || '未知用户'}
-                        </div>
+                        {activeConv.other_user?.id ? (
+                          <Link
+                            to={`/user/${activeConv.other_user.id}`}
+                            className="block text-[13.5px] font-semibold text-[var(--color-text-primary)] truncate leading-tight transition-colors hover:text-[var(--color-primary)]"
+                          >
+                            {activeConv.other_user.nickname || activeConv.other_user.username || '未知用户'}
+                          </Link>
+                        ) : (
+                          <div className="text-[13.5px] font-semibold text-[var(--color-text-primary)] truncate leading-tight">
+                            {activeConv.other_user?.nickname || activeConv.other_user?.username || '未知用户'}
+                          </div>
+                        )}
                         <div className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
                           <span
                             className={clsx(
@@ -847,12 +867,29 @@ function MessageBubble({
     >
       {grouped ? (
         <span className="w-8 shrink-0" aria-hidden />
+      ) : sender?.id && !mine ? (
+        <Link
+          to={`/user/${sender.id}`}
+          className="shrink-0 self-start rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+          aria-label={`查看 ${sender.nickname || sender.username} 的主页`}
+        >
+          <Avatar user={sender} size={32} className="mt-0.5" />
+        </Link>
       ) : (
         <Avatar user={sender} size={32} className="mt-0.5" />
       )}
       <div className={clsx('flex flex-col max-w-[78%] sm:max-w-[70%]', mine ? 'items-end' : 'items-start')}>
         {senderName && !mine && !grouped && (
-          <span className="text-[11px] text-[var(--color-text-muted)] mb-1 px-1">{senderName}</span>
+          sender?.id ? (
+            <Link
+              to={`/user/${sender.id}`}
+              className="text-[11px] text-[var(--color-text-muted)] mb-1 px-1 transition-colors hover:text-[var(--color-primary)]"
+            >
+              {senderName}
+            </Link>
+          ) : (
+            <span className="text-[11px] text-[var(--color-text-muted)] mb-1 px-1">{senderName}</span>
+          )
         )}
         <div className="flex items-center gap-1.5 max-w-full">
           {canRecall && (

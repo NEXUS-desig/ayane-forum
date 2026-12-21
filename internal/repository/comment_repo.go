@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -24,6 +25,11 @@ type CommentRepository interface {
 	// NextFloor 在事务内对帖子行加 FOR UPDATE 锁，基于历史最大楼层返回下一楼层（避免删除后楼层号复用）
 	NextFloor(ctx context.Context, tx *gorm.DB, postID uint64) (int, error)
 	IncrementCount(ctx context.Context, tx *gorm.DB, id uint64, field string, delta int) error
+	CountByUser(ctx context.Context, userID uint64) (int64, error)
+	// SumLikesByUser 用户评论累计获得的点赞数
+	SumLikesByUser(ctx context.Context, userID uint64) (int64, error)
+	// CountByUsersSince 批量统计用户自 since（含）以来评论数；since 为零值时不限时间
+	CountByUsersSince(ctx context.Context, userIDs []uint64, since time.Time) (map[uint64]int, error)
 }
 
 type commentRepository struct {
@@ -160,4 +166,43 @@ func (r *commentRepository) IncrementCount(ctx context.Context, tx *gorm.DB, id 
 	}
 	return db.WithContext(ctx).Model(&model.Comment{}).Where("id = ?", id).
 		UpdateColumn(field, gorm.Expr("CASE WHEN "+field+" + ? < 0 THEN 0 ELSE "+field+" + ? END", delta, delta)).Error
+}
+
+func (r *commentRepository) CountByUser(ctx context.Context, userID uint64) (int64, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&model.Comment{}).Where("user_id = ?", userID).Count(&count).Error
+	return count, err
+}
+
+func (r *commentRepository) SumLikesByUser(ctx context.Context, userID uint64) (int64, error) {
+	var sum int64
+	err := r.db.WithContext(ctx).Model(&model.Comment{}).
+		Select("COALESCE(SUM(like_count), 0)").
+		Where("user_id = ?", userID).Scan(&sum).Error
+	return sum, err
+}
+
+func (r *commentRepository) CountByUsersSince(ctx context.Context, userIDs []uint64, since time.Time) (map[uint64]int, error) {
+	out := make(map[uint64]int)
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		UserID uint64
+		Cnt    int
+	}
+	var rows []row
+	q := r.db.WithContext(ctx).Model(&model.Comment{}).
+		Select("user_id, COUNT(*) AS cnt").
+		Where("user_id IN ?", userIDs)
+	if !since.IsZero() {
+		q = q.Where("created_at >= ?", since)
+	}
+	if err := q.Group("user_id").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, rw := range rows {
+		out[rw.UserID] = rw.Cnt
+	}
+	return out, nil
 }

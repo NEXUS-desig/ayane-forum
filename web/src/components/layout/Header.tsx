@@ -3,10 +3,13 @@ import { useState, useRef, useEffect } from 'react'
 import { useAuthStore } from '../../stores/authStore'
 import { useNotifyStore } from '../../stores/notifyStore'
 import { useUiStore } from '../../stores/uiStore'
+import { useCommunityStore } from '../../stores/communityStore'
 import { authApi } from '../../api/auth'
 import Icon from '../common/Icon'
 import Avatar from '../common/Avatar'
 import Brand from '../common/Brand'
+import LevelBadge from '../common/LevelBadge'
+import ExpProgress from '../common/ExpProgress'
 
 const ROLE_LABEL: Record<number, string> = { 0: '成员', 1: '版主', 2: '管理员' }
 
@@ -20,10 +23,20 @@ export default function Header() {
   const groupUnread = useNotifyStore((s) => s.groupUnread)
   const theme = useUiStore((s) => s.theme)
   const toggleTheme = useUiStore((s) => s.toggleTheme)
+  const checkin = useCommunityStore((s) => s.checkin)
+  const loadCheckin = useCommunityStore((s) => s.loadCheckin)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const totalMsgUnread = messageUnread + groupUnread
+  const level = checkin?.level ?? user?.level ?? 0
+  const exp = checkin?.exp ?? user?.exp ?? 0
+  const nextLevelExp = checkin?.next_level_exp ?? 100
+  const expProgress = checkin?.progress
+
+  useEffect(() => {
+    if (isAuthed) void loadCheckin()
+  }, [isAuthed, loadCheckin])
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -113,12 +126,33 @@ export default function Header() {
                   className="flex items-center gap-2 rounded-[11px] p-1 pr-1.5 hover:bg-[var(--color-bg-hover)] transition-colors"
                   aria-haspopup="menu"
                   aria-expanded={menuOpen}
-                  aria-label="打开用户菜单"
+                  aria-label={
+                    level > 0
+                      ? `打开用户菜单，当前等级 Lv.${level}，经验 ${exp}/${nextLevelExp}`
+                      : '打开用户菜单'
+                  }
                   title={user?.nickname || user?.username || '用户菜单'}
                 >
                   <Avatar user={user} size={32} />
-                  <span className="hidden md:block text-[13px] font-semibold max-w-[96px] truncate">
-                    {user?.nickname || user?.username || '我'}
+                  <span className="hidden md:flex flex-col items-start gap-1 min-w-[92px] max-w-[124px]">
+                    <span className="flex items-center gap-1.5 max-w-full leading-none">
+                      <span className="text-[12.5px] font-semibold truncate max-w-[74px]">
+                        {user?.nickname || user?.username || '我'}
+                      </span>
+                      <LevelBadge level={level} />
+                    </span>
+                    {level > 0 && (
+                      <span className="block w-full">
+                        <ExpProgress
+                          compact
+                          showLabel={false}
+                          level={level}
+                          exp={exp}
+                          nextLevelExp={nextLevelExp}
+                          progress={expProgress}
+                        />
+                      </span>
+                    )}
                   </span>
                   <Icon name="chevron-down" className="hidden md:block w-3.5 h-3.5 text-[var(--color-text-muted)]" />
                 </button>
@@ -129,24 +163,76 @@ export default function Header() {
                     role="menu"
                     aria-label="用户菜单"
                   >
-                    <div className="px-4 py-3.5 border-b border-[var(--color-border)] flex items-center gap-3">
-                      <Avatar user={user} size={40} />
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold truncate">{user?.nickname || user?.username}</div>
-                        <div className="mt-0.5 flex items-center gap-1.5">
-                          <span className="eyebrow-muted">@{user?.username || 'user'}</span>
-                          <span className="tag tag-primary">{ROLE_LABEL[user?.role ?? 0]}</span>
+                    <div className="px-4 py-3.5 border-b border-[var(--color-border)]">
+                      <div className="flex items-center gap-3">
+                        <Avatar user={user} size={40} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-semibold truncate">
+                              {user?.nickname || user?.username}
+                            </span>
+                            <LevelBadge level={level} />
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            <span className="eyebrow-muted">@{user?.username || 'user'}</span>
+                            <span className="tag tag-primary">{ROLE_LABEL[user?.role ?? 0]}</span>
+                          </div>
                         </div>
                       </div>
+                      {level > 0 && (
+                        <div className="mt-3">
+                          <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--color-text-muted)] tabular-nums">
+                            <span>Lv.{level} · 等级经验</span>
+                            <span>
+                              {exp} / {nextLevelExp} EXP
+                            </span>
+                          </div>
+                          <ExpProgress
+                            compact
+                            showLabel={false}
+                            level={level}
+                            exp={exp}
+                            nextLevelExp={nextLevelExp}
+                            progress={expProgress}
+                          />
+                        </div>
+                      )}
                     </div>
                     <div className="p-1.5">
+                      <Link
+                        to={`/user/${user?.id ?? ''}`}
+                        onClick={() => setMenuOpen(false)}
+                        className="nav-item !py-2"
+                        role="menuitem"
+                      >
+                        <Icon name="user" className="w-4 h-4" />
+                        我的主页
+                      </Link>
+                      <Link
+                        to="/circles"
+                        onClick={() => setMenuOpen(false)}
+                        className="nav-item !py-2"
+                        role="menuitem"
+                      >
+                        <Icon name="compass" className="w-4 h-4" />
+                        圈子广场
+                      </Link>
+                      <Link
+                        to="/leaderboard"
+                        onClick={() => setMenuOpen(false)}
+                        className="nav-item !py-2"
+                        role="menuitem"
+                      >
+                        <Icon name="trophy" className="w-4 h-4" />
+                        排行榜
+                      </Link>
                       <Link
                         to="/profile"
                         onClick={() => setMenuOpen(false)}
                         className="nav-item !py-2"
                         role="menuitem"
                       >
-                        <Icon name="user" className="w-4 h-4" />
+                        <Icon name="settings" className="w-4 h-4" />
                         个人中心
                       </Link>
                       <Link

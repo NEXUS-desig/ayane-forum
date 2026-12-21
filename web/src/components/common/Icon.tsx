@@ -40,6 +40,10 @@ export type IconName =
   | 'image'
   | 'more'
   | 'link'
+  | 'trophy'
+  | 'calendar'
+  | 'flame'
+  | 'compass'
 
 const paths: Record<IconName, ReactNode> = {
   home: (
@@ -198,6 +202,32 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="M10 14a4.2 4.2 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1.5 1.5" />
       <path d="M14 10a4.2 4.2 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1.5-1.5" />
+    </>
+  ),
+  trophy: (
+    <>
+      <path d="M7.5 4h9v5.5a4.5 4.5 0 0 1-9 0V4Z" />
+      <path d="M7.5 6H4.5v1.5a3 3 0 0 0 3 3M16.5 6h3v1.5a3 3 0 0 1-3 3" />
+      <path d="M12 14v3.5M8.5 20.5h7M10 17.5h4v3h-4z" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3.5" y="5" width="17" height="15" rx="2.2" />
+      <path d="M3.5 9.5h17M8 3v4M16 3v4" />
+      <path d="m9 14.2 2 2 4-4" />
+    </>
+  ),
+  flame: (
+    <>
+      <path d="M12 3.5c.8 2.6 4.8 4.4 4.8 9a4.8 4.8 0 0 1-9.6 0c0-1.6.6-2.8 1.4-3.9.4 1.2 1 1.9 1.8 2.4-.2-2.6.4-5.2 1.6-7.5Z" />
+      <path d="M12 20.5a2.4 2.4 0 0 0 2.4-2.4c0-1.2-.9-2-2.4-3.3-1.5 1.3-2.4 2.1-2.4 3.3a2.4 2.4 0 0 0 2.4 2.4Z" />
+    </>
+  ),
+  compass: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m15.5 8.5-2 5-5 2 2-5 5-2Z" />
     </>
   ),
 }

@@ -8,6 +8,7 @@ const (
 	NotificationTypeLike    int8 = 1 // 点赞
 	NotificationTypeMention int8 = 2 // @提及
 	NotificationTypeSystem  int8 = 3 // 系统
+	NotificationTypeFollow  int8 = 4 // 关注
 )
 
 // 通知目标类型
@@ -15,6 +16,7 @@ const (
 	NotificationTargetPost    int8 = 0 // 帖子
 	NotificationTargetComment int8 = 1 // 评论
 	NotificationTargetMessage int8 = 2 // 私信
+	NotificationTargetUser    int8 = 3 // 用户
 )
 
 // Notification 通知记录

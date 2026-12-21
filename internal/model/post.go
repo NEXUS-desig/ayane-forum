@@ -39,4 +39,12 @@ type Post struct {
 	Author        *User     `gorm:"-" json:"author,omitempty"`
 	Category      *Category `gorm:"-" json:"category,omitempty"`
 	LastReplyUser *User     `gorm:"-" json:"last_reply_user,omitempty"`
+	Circle        *Circle   `gorm:"-" json:"circle,omitempty"`
+}
+
+// Circle 动态流中帖子的圈子简要信息（非数据库表）
+type Circle struct {
+	ID    uint64 `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
 }

@@ -17,6 +17,8 @@ type CategoryRepository interface {
 	GetByID(ctx context.Context, id uint64) (*model.Category, error)
 	List(ctx context.Context) ([]*model.Category, error)
 	IncrementCount(ctx context.Context, tx *gorm.DB, id uint64, delta int) error
+	// IncrementMemberCount 调整圈子成员数（不低于 0）
+	IncrementMemberCount(ctx context.Context, tx *gorm.DB, id uint64, delta int) error
 }
 
 type categoryRepository struct {
@@ -71,4 +73,13 @@ func (r *categoryRepository) IncrementCount(ctx context.Context, tx *gorm.DB, id
 	}
 	return db.WithContext(ctx).Model(&model.Category{}).Where("id = ?", id).
 		UpdateColumn("post_count", gorm.Expr("CASE WHEN post_count + ? < 0 THEN 0 ELSE post_count + ? END", delta, delta)).Error
+}
+
+func (r *categoryRepository) IncrementMemberCount(ctx context.Context, tx *gorm.DB, id uint64, delta int) error {
+	db := r.db
+	if tx != nil {
+		db = tx
+	}
+	return db.WithContext(ctx).Model(&model.Category{}).Where("id = ?", id).
+		UpdateColumn("member_count", gorm.Expr("CASE WHEN member_count + ? < 0 THEN 0 ELSE member_count + ? END", delta, delta)).Error
 }

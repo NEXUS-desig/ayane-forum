@@ -95,19 +95,37 @@ func New(deps Deps) *gin.Engine {
 	// 数据访问层（Plan 9：JWT 黑名单）
 	sessionRepo := repository.NewSessionRepository(deps.Redis)
 
+	// 数据访问层（社区：圈子 / 关注 / 签到 / 经验）
+	circleRepo := repository.NewCircleRepository(deps.DB)
+	followRepo := repository.NewFollowRepository(deps.DB)
+	checkinRepo := repository.NewCheckinRepository(deps.DB)
+	expRepo := repository.NewExpRepository(deps.DB)
+
 	// 业务服务层
 	authSvc := service.NewAuthService(deps.DB, userRepo, deps.JWTIssuer, deps.Redis, deps.Mailer)
 	userSvc := service.NewUserService(deps.DB, userRepo, deps.Redis)
-	catSvc := service.NewCategoryService(deps.DB, catRepo)
+	catSvc := service.NewCategoryService(deps.DB, catRepo, circleRepo)
 	postSvc := service.NewPostService(deps.DB, postRepo, catRepo, userRepo, subRepo, likeRepo, favRepo, deps.Redis)
+
+	// 经验服务（发帖 / 评论 / 点赞 / 签到共用）
+	expSvc := service.NewExpService(deps.DB, userRepo, expRepo)
+	postSvc.SetExpService(expSvc)
 
 	// 通知服务（实现 Notifier 接口，替换 Plan 4/5 的 NoopNotifier）
 	notifySvc := service.NewNotificationService(deps.DB, notifyRepo, postRepo, subRepo)
 
 	commentSvc := service.NewCommentService(deps.DB, commentRepo, postRepo, userRepo, subRepo, notifySvc, likeRepo)
+	commentSvc.SetExpService(expSvc)
 
 	// 业务服务层（Plan 5）— 复用上面的 postRepo / commentRepo / catRepo / notifySvc
 	interactionSvc := service.NewInteractionService(deps.DB, likeRepo, favRepo, subRepo, postRepo, commentRepo, catRepo, notifySvc, userRepo)
+	interactionSvc.SetExpService(expSvc)
+
+	// 业务服务层（社区：关注 / 公开主页 / 签到 / 排行榜）
+	followSvc := service.NewFollowService(followRepo, userRepo, notifyRepo)
+	profileSvc := service.NewProfileService(userRepo, followRepo, postRepo, commentRepo, postSvc)
+	checkinSvc := service.NewCheckinService(deps.DB, userRepo, checkinRepo, expRepo, expSvc)
+	leaderboardSvc := service.NewLeaderboardService(expRepo, postRepo, commentRepo, checkinRepo, userRepo)
 
 	// 业务服务层（Plan 7：单聊私信）
 	convSvc := service.NewConversationService(deps.DB, convRepo, onlineRepo, userRepo)
@@ -145,6 +163,10 @@ func New(deps Deps) *gin.Engine {
 	groupH := handler.NewChatGroupHandler(groupSvc)
 	captchaH := handler.NewCaptchaHandler(deps.CaptchaMgr)
 	backupH := handler.NewBackupHandler(deps.BackupSvc)
+	profileH := handler.NewProfileHandler(profileSvc, followSvc)
+	checkinH := handler.NewCheckinHandler(checkinSvc)
+	feedH := handler.NewFeedHandler(postSvc)
+	leaderboardH := handler.NewLeaderboardHandler(leaderboardSvc)
 
 	// 路由注册
 	r.GET("/health", health.Health)
@@ -175,10 +197,26 @@ func New(deps Deps) *gin.Engine {
 			// 在线状态查询（任何登录用户均可查）
 			authed.GET("/users/:id/online", userH.Online)
 
+			// 公开用户主页 / 关注关系
+			authed.GET("/users/:id", profileH.GetPublic)
+			authed.GET("/users/:id/posts", profileH.ListPosts)
+			authed.POST("/users/:id/follow", profileH.Follow)
+			authed.DELETE("/users/:id/follow", profileH.Unfollow)
+			authed.GET("/users/:id/followers", profileH.Followers)
+			authed.GET("/users/:id/following", profileH.Following)
+
+			// 动态流 / 排行榜 / 签到
+			authed.GET("/feed", feedH.Feed)
+			authed.GET("/leaderboard", leaderboardH.Get)
+			authed.GET("/checkin/status", checkinH.Status)
+			authed.POST("/checkin", checkinH.Checkin)
+
 			// 公共（已登录用户可访问）
 			authed.GET("/categories", catH.List)
 			authed.GET("/categories/:id", catH.Get)
 			authed.GET("/categories/:id/posts", postH.ListByCategory)
+			authed.POST("/categories/:id/membership", catH.JoinMembership)
+			authed.DELETE("/categories/:id/membership", catH.LeaveMembership)
 			authed.GET("/posts/:id", postH.Get)
 			authed.GET("/posts", postH.ListByUser)
 

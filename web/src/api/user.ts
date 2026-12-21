@@ -1,5 +1,13 @@
 import request from './request'
-import type { ApiResponse, Post, User } from '../types'
+import type {
+  ApiResponse,
+  FeedAuthor,
+  FollowResult,
+  PageResult,
+  Post,
+  User,
+  UserProfileData,
+} from '../types'
 
 // 历史头像记录
 export interface UserAvatar {
@@ -30,6 +38,26 @@ export const userApi = {
   // 当前用户的帖子列表
   myPosts: (params: { page: number; size: number }) =>
     request.get<unknown, ApiResponse<{ list: Post[]; total: number }>>('/posts', { params }),
+
+  // ---------- 公开用户主页 / 关注 ----------
+  getPublic: (id: number) =>
+    request.get<unknown, ApiResponse<UserProfileData>>(`/users/${id}`),
+  follow: (id: number) =>
+    request.post<unknown, ApiResponse<FollowResult>>(`/users/${id}/follow`),
+  unfollow: (id: number) =>
+    request.delete<unknown, ApiResponse<FollowResult>>(`/users/${id}/follow`),
+  followers: (id: number, page = 1, pageSize = 20) =>
+    request.get<unknown, ApiResponse<PageResult<FeedAuthor>>>(`/users/${id}/followers`, {
+      params: { page, page_size: pageSize },
+    }),
+  following: (id: number, page = 1, pageSize = 20) =>
+    request.get<unknown, ApiResponse<PageResult<FeedAuthor>>>(`/users/${id}/following`, {
+      params: { page, page_size: pageSize },
+    }),
+  publicPosts: (id: number, page = 1, pageSize = 10) =>
+    request.get<unknown, ApiResponse<PageResult<Post>>>(`/users/${id}/posts`, {
+      params: { page, page_size: pageSize },
+    }),
 }
 
 // 管理员更新用户角色

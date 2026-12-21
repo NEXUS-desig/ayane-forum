@@ -84,6 +84,21 @@ func (s *stubUserRepo) IncrementCount(ctx context.Context, tx *gorm.DB, id uint6
 	return nil
 }
 
+func (s *stubUserRepo) AddExp(ctx context.Context, tx *gorm.DB, id uint64, delta int) (int, error) {
+	if u, ok := s.users[id]; ok {
+		u.Exp += delta
+		return u.Exp, nil
+	}
+	return 0, nil
+}
+
+func (s *stubUserRepo) UpdateLevel(ctx context.Context, tx *gorm.DB, id uint64, level int) error {
+	if u, ok := s.users[id]; ok {
+		u.Level = level
+	}
+	return nil
+}
+
 func (s *stubUserRepo) CreateAvatar(ctx context.Context, userID uint64, avatar string) error {
 	return nil
 }

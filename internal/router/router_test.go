@@ -46,6 +46,7 @@ func setupRouter(t *testing.T) (*gin.Engine, *gorm.DB, *redis.Client, *auth.JWTI
 		&model.PostLike{}, &model.CommentLike{}, &model.PostFavorite{}, &model.PostSubscription{},
 		&model.CategorySubscription{}, &model.Notification{}, &model.Conversation{}, &model.Message{},
 		&model.ChatGroup{}, &model.ChatGroupMember{}, &model.ChatGroupMessage{}, &model.AuditLog{},
+		&model.ExpLog{}, &model.CircleMember{}, &model.Follow{}, &model.Checkin{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -307,5 +308,346 @@ func TestBodyLimitRejectsHugeRequest(t *testing.T) {
 	// 确保限流器/服务端仍可用
 	if id, ans := captchaFor(t, r, rdb); id == "" || ans == "" {
 		t.Fatal("server unusable after oversized request")
+	}
+}
+
+// TestCommunityAPIFlow 覆盖圈子、关注、公开主页、动态流、签到、排行榜的新接口契约。
+func TestCommunityAPIFlow(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r, db, rdb, _ := setupRouter(t)
+	aliceToken := registerAndLogin(t, r, rdb, "alice", "password123")
+	bobToken := registerAndLogin(t, r, rdb, "bob", "password123")
+
+	var alice, bob model.User
+	if err := db.Where("username = ?", "alice").First(&alice).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("username = ?", "bob").First(&bob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.User{}).Where("id = ?", bob.ID).Update("email", "bob@example.com").Error; err != nil {
+		t.Fatal(err)
+	}
+	cat := &model.Category{Name: "MC", Description: "minecraft", Color: "#123456"}
+	if err := db.Create(cat).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 圈子：加入 / 重复加入 / 列表 joined / 退出
+	code, resp := request(t, r, http.MethodPost, fmt.Sprintf("/api/categories/%d/membership", cat.ID), aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("join membership status = %d msg=%s", code, resp.Msg)
+	}
+	var membership struct {
+		Joined      bool `json:"joined"`
+		MemberCount int  `json:"member_count"`
+	}
+	if err := json.Unmarshal(resp.Data, &membership); err != nil || !membership.Joined || membership.MemberCount != 1 {
+		t.Fatalf("join membership data = %s", resp.Data)
+	}
+	code, resp = request(t, r, http.MethodPost, fmt.Sprintf("/api/categories/%d/membership", cat.ID), aliceToken, nil)
+	_ = json.Unmarshal(resp.Data, &membership)
+	if code != http.StatusOK || membership.MemberCount != 1 {
+		t.Fatalf("duplicate join status=%d data=%s", code, resp.Data)
+	}
+	code, resp = request(t, r, http.MethodGet, "/api/categories", aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("categories status = %d", code)
+	}
+	var cats []struct {
+		ID          uint64 `json:"id"`
+		Description string `json:"description"`
+		Color       string `json:"color"`
+		MemberCount int    `json:"member_count"`
+		Joined      bool   `json:"joined"`
+	}
+	if err := json.Unmarshal(resp.Data, &cats); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range cats {
+		if c.ID == cat.ID {
+			found = true
+			if !c.Joined || c.MemberCount != 1 || c.Color != "#123456" || c.Description != "minecraft" {
+				t.Fatalf("category item = %+v", c)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("category not in list")
+	}
+	code, resp = request(t, r, http.MethodDelete, fmt.Sprintf("/api/categories/%d/membership", cat.ID), aliceToken, nil)
+	_ = json.Unmarshal(resp.Data, &membership)
+	if code != http.StatusOK || membership.Joined || membership.MemberCount != 0 {
+		t.Fatalf("leave membership status=%d data=%s", code, resp.Data)
+	}
+	if code, _ := request(t, r, http.MethodPost, "/api/categories/9999/membership", aliceToken, nil); code != http.StatusNotFound {
+		t.Fatalf("join missing category status = %d, want 404", code)
+	}
+
+	// 关注：不能关注自己 / 不存在 / 幂等 / 粉丝列表
+	if code, _ := request(t, r, http.MethodPost, fmt.Sprintf("/api/users/%d/follow", alice.ID), aliceToken, nil); code != http.StatusBadRequest {
+		t.Fatalf("self follow status = %d, want 400", code)
+	}
+	if code, _ := request(t, r, http.MethodPost, "/api/users/9999/follow", aliceToken, nil); code != http.StatusNotFound {
+		t.Fatalf("missing follow status = %d, want 404", code)
+	}
+	code, resp = request(t, r, http.MethodPost, fmt.Sprintf("/api/users/%d/follow", bob.ID), aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("follow status = %d msg=%s", code, resp.Msg)
+	}
+	var followData struct {
+		Following      bool `json:"following"`
+		FollowersCount int  `json:"followers_count"`
+	}
+	_ = json.Unmarshal(resp.Data, &followData)
+	if !followData.Following || followData.FollowersCount != 1 {
+		t.Fatalf("follow data = %s", resp.Data)
+	}
+	code, resp = request(t, r, http.MethodPost, fmt.Sprintf("/api/users/%d/follow", bob.ID), aliceToken, nil)
+	_ = json.Unmarshal(resp.Data, &followData)
+	if code != http.StatusOK || followData.FollowersCount != 1 {
+		t.Fatalf("duplicate follow status=%d data=%s", code, resp.Data)
+	}
+	code, resp = request(t, r, http.MethodGet, fmt.Sprintf("/api/users/%d/followers", bob.ID), aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("followers status = %d", code)
+	}
+	var followers struct {
+		Items []struct {
+			ID       uint64 `json:"id"`
+			Username string `json:"username"`
+		} `json:"items"`
+		Total int64 `json:"total"`
+	}
+	_ = json.Unmarshal(resp.Data, &followers)
+	if followers.Total != 1 || len(followers.Items) != 1 || followers.Items[0].Username != "alice" {
+		t.Fatalf("followers = %s", resp.Data)
+	}
+	var noticeCount int64
+	db.Model(&model.Notification{}).
+		Where("user_id = ? AND type = ?", bob.ID, model.NotificationTypeFollow).Count(&noticeCount)
+	if noticeCount != 1 {
+		t.Fatalf("follow notifications = %d, want 1", noticeCount)
+	}
+
+	// 发帖（bob / alice）
+	code, resp = request(t, r, http.MethodPost, "/api/posts", bobToken, map[string]any{
+		"category_id": cat.ID, "title": "bob post", "content": "hello",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("bob create post status = %d msg=%s", code, resp.Msg)
+	}
+	code, resp = request(t, r, http.MethodPost, "/api/posts", aliceToken, map[string]any{
+		"category_id": cat.ID, "title": "alice post", "content": "hello",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("alice create post status = %d msg=%s", code, resp.Msg)
+	}
+
+	// 公开主页：不含邮箱、统计、关注状态
+	code, resp = request(t, r, http.MethodGet, fmt.Sprintf("/api/users/%d", bob.ID), aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("public profile status = %d msg=%s", code, resp.Msg)
+	}
+	if strings.Contains(string(resp.Data), "bob@example.com") {
+		t.Fatalf("public profile leaked email: %s", resp.Data)
+	}
+	var profile struct {
+		User struct {
+			ID             uint64 `json:"id"`
+			Username       string `json:"username"`
+			Level          int    `json:"level"`
+			Exp            int    `json:"exp"`
+			FollowersCount int    `json:"followers_count"`
+			FollowingCount int    `json:"following_count"`
+		} `json:"user"`
+		IsFollowing bool `json:"is_following"`
+		IsSelf      bool `json:"is_self"`
+		Stats       struct {
+			Posts         int64 `json:"posts"`
+			Comments      int64 `json:"comments"`
+			LikesReceived int64 `json:"likes_received"`
+		} `json:"stats"`
+		RecentPosts []struct {
+			ID     uint64 `json:"id"`
+			Title  string `json:"title"`
+			Author *struct {
+				Username string `json:"username"`
+				Level    int    `json:"level"`
+			} `json:"author"`
+		} `json:"recent_posts"`
+	}
+	if err := json.Unmarshal(resp.Data, &profile); err != nil {
+		t.Fatal(err)
+	}
+	if profile.User.ID != bob.ID || profile.User.Exp != 10 || profile.User.FollowersCount != 1 ||
+		profile.IsFollowing != true || profile.IsSelf {
+		t.Fatalf("profile = %s", resp.Data)
+	}
+	if profile.Stats.Posts != 1 || profile.Stats.Comments != 0 {
+		t.Fatalf("profile stats = %+v", profile.Stats)
+	}
+	if len(profile.RecentPosts) != 1 || profile.RecentPosts[0].Title != "bob post" ||
+		profile.RecentPosts[0].Author == nil || profile.RecentPosts[0].Author.Username != "bob" {
+		t.Fatalf("recent posts = %s", resp.Data)
+	}
+
+	code, resp = request(t, r, http.MethodGet, fmt.Sprintf("/api/users/%d/posts", bob.ID), aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("user posts status = %d", code)
+	}
+	var userPosts struct {
+		Items []struct {
+			Title string `json:"title"`
+		} `json:"items"`
+		Total      int64 `json:"total"`
+		PageSize   int   `json:"page_size"`
+		TotalPages int   `json:"total_pages"`
+	}
+	_ = json.Unmarshal(resp.Data, &userPosts)
+	if userPosts.Total != 1 || len(userPosts.Items) != 1 || userPosts.Items[0].Title != "bob post" || userPosts.PageSize != 20 {
+		t.Fatalf("user posts = %s", resp.Data)
+	}
+
+	// 动态流：latest 带 author / circle
+	code, resp = request(t, r, http.MethodGet, "/api/feed?scope=latest&page=1&page_size=5", aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("feed status = %d msg=%s", code, resp.Msg)
+	}
+	var feed struct {
+		Items []struct {
+			ID     uint64 `json:"id"`
+			Title  string `json:"title"`
+			Author *struct {
+				Username string `json:"username"`
+				Level    int    `json:"level"`
+			} `json:"author"`
+			Circle *struct {
+				ID    uint64 `json:"id"`
+				Name  string `json:"name"`
+				Color string `json:"color"`
+			} `json:"circle"`
+		} `json:"items"`
+		Total      int64 `json:"total"`
+		Page       int   `json:"page"`
+		PageSize   int   `json:"page_size"`
+		TotalPages int   `json:"total_pages"`
+	}
+	if err := json.Unmarshal(resp.Data, &feed); err != nil {
+		t.Fatal(err)
+	}
+	if feed.Total != 2 || len(feed.Items) != 2 || feed.PageSize != 5 || feed.TotalPages != 1 {
+		t.Fatalf("feed = %s", resp.Data)
+	}
+	for _, it := range feed.Items {
+		if it.Author == nil || it.Author.Username == "" || it.Circle == nil || it.Circle.ID != cat.ID || it.Circle.Color != "#123456" {
+			t.Fatalf("feed item meta = %+v", it)
+		}
+	}
+	code, resp = request(t, r, http.MethodGet, "/api/feed?scope=following&page_size=5", aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("following feed status = %d", code)
+	}
+	_ = json.Unmarshal(resp.Data, &feed)
+	if feed.Total != 1 || len(feed.Items) != 1 || feed.Items[0].Title != "bob post" {
+		t.Fatalf("following feed = %s", resp.Data)
+	}
+	if code, _ := request(t, r, http.MethodGet, "/api/feed?scope=bad", aliceToken, nil); code != http.StatusBadRequest {
+		t.Fatalf("invalid scope status = %d, want 400", code)
+	}
+
+	// 签到：首次成功、重复 already、状态字段
+	code, resp = request(t, r, http.MethodGet, "/api/checkin/status", aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("checkin status = %d", code)
+	}
+	var status struct {
+		CheckedInToday bool `json:"checked_in_today"`
+		Streak         int  `json:"streak"`
+		TotalDays      int  `json:"total_days"`
+		TodayExp       int  `json:"today_exp"`
+	}
+	_ = json.Unmarshal(resp.Data, &status)
+	if status.CheckedInToday || status.TotalDays != 0 {
+		t.Fatalf("initial checkin status = %s", resp.Data)
+	}
+	code, resp = request(t, r, http.MethodPost, "/api/checkin", aliceToken, nil)
+	var checkin struct {
+		CheckedInToday bool    `json:"checked_in_today"`
+		Already        bool    `json:"already"`
+		Streak         int     `json:"streak"`
+		GainedExp      int     `json:"gained_exp"`
+		Level          int     `json:"level"`
+		Exp            int     `json:"exp"`
+		NextLevelExp   int     `json:"next_level_exp"`
+		Progress       float64 `json:"progress"`
+	}
+	if err := json.Unmarshal(resp.Data, &checkin); err != nil || code != http.StatusOK {
+		t.Fatalf("checkin status=%d data=%s", code, resp.Data)
+	}
+	if !checkin.CheckedInToday || checkin.Already || checkin.Streak != 1 || checkin.GainedExp != 5 {
+		t.Fatalf("first checkin = %s", resp.Data)
+	}
+	if checkin.Exp != 15 || checkin.Level != 1 || checkin.NextLevelExp != 100 || checkin.Progress != 0.15 {
+		t.Fatalf("checkin exp = %s", resp.Data)
+	}
+	code, resp = request(t, r, http.MethodPost, "/api/checkin", aliceToken, nil)
+	_ = json.Unmarshal(resp.Data, &checkin)
+	if code != http.StatusOK || !checkin.Already || checkin.GainedExp != 0 || checkin.Exp != 15 {
+		t.Fatalf("duplicate checkin status=%d data=%s", code, resp.Data)
+	}
+	code, resp = request(t, r, http.MethodGet, "/api/checkin/status", aliceToken, nil)
+	_ = json.Unmarshal(resp.Data, &status)
+	if !status.CheckedInToday || status.Streak != 1 || status.TotalDays != 1 || status.TodayExp != 5 {
+		t.Fatalf("checkin status after = %s", resp.Data)
+	}
+
+	// 排行榜：week 窗口内 exp 倒序；非法 period 400
+	code, resp = request(t, r, http.MethodGet, "/api/leaderboard?period=week&limit=20", aliceToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("leaderboard status = %d msg=%s", code, resp.Msg)
+	}
+	var board struct {
+		Period string `json:"period"`
+		Items  []struct {
+			Rank int `json:"rank"`
+			User struct {
+				ID       uint64 `json:"id"`
+				Username string `json:"username"`
+				Level    int    `json:"level"`
+			} `json:"user"`
+			Exp         int `json:"exp"`
+			Posts       int `json:"posts"`
+			Comments    int `json:"comments"`
+			CheckinDays int `json:"checkin_days"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(resp.Data, &board); err != nil {
+		t.Fatal(err)
+	}
+	if board.Period != "week" || len(board.Items) < 2 {
+		t.Fatalf("leaderboard = %s", resp.Data)
+	}
+	if board.Items[0].User.ID != alice.ID || board.Items[0].Exp != 15 || board.Items[0].CheckinDays != 1 {
+		t.Fatalf("leaderboard first = %+v", board.Items[0])
+	}
+	code, resp = request(t, r, http.MethodGet, "/api/leaderboard?period=week&limit=1", aliceToken, nil)
+	_ = json.Unmarshal(resp.Data, &board)
+	if code != http.StatusOK || len(board.Items) != 1 {
+		t.Fatalf("leaderboard limit = %s", resp.Data)
+	}
+	if code, _ := request(t, r, http.MethodGet, "/api/leaderboard?period=year", aliceToken, nil); code != http.StatusBadRequest {
+		t.Fatalf("invalid period status = %d, want 400", code)
+	}
+
+	// 取消关注幂等
+	code, resp = request(t, r, http.MethodDelete, fmt.Sprintf("/api/users/%d/follow", bob.ID), aliceToken, nil)
+	_ = json.Unmarshal(resp.Data, &followData)
+	if code != http.StatusOK || followData.Following || followData.FollowersCount != 0 {
+		t.Fatalf("unfollow status=%d data=%s", code, resp.Data)
+	}
+	if code, _ := request(t, r, http.MethodGet, fmt.Sprintf("/api/users/%d", bob.ID), "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("new endpoints should require auth, got %d", code)
 	}
 }

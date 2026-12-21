@@ -21,6 +21,8 @@ export default function Sidebar() {
 
   const navItems: { to: string; label: string; icon: IconName; badge?: number }[] = [
     { to: '/', label: '首页', icon: 'home' },
+    { to: '/circles', label: '圈子广场', icon: 'compass' },
+    { to: '/leaderboard', label: '排行榜', icon: 'trophy' },
     { to: '/chat', label: '消息', icon: 'chat', badge: msgUnread },
     { to: '/notifications', label: '通知', icon: 'bell', badge: unreadCount },
     { to: '/profile', label: '个人中心', icon: 'user' },
@@ -54,8 +56,8 @@ export default function Sidebar() {
           ))}
         </nav>
 
-        <div className="mt-6 eyebrow-muted px-2.5 pb-2" aria-hidden>// 版块</div>
-        <nav className="space-y-0.5" aria-label="版块导航">
+        <div className="mt-6 eyebrow-muted px-2.5 pb-2" aria-hidden>// 圈子</div>
+        <nav className="space-y-0.5" aria-label="圈子导航">
           {categories.map((cat, i) => (
             <Link
               key={cat.id}
@@ -66,7 +68,9 @@ export default function Sidebar() {
             >
               <span className="cat-index">{String(i + 1).padStart(2, '0')}</span>
               <span className="truncate flex-1">{cat.name}</span>
-              <span className="mono text-[10px] text-[var(--color-text-muted)]">{cat.post_count}</span>
+              <span className="mono text-[10px] text-[var(--color-text-muted)]">
+                {cat.member_count ?? cat.post_count}
+              </span>
             </Link>
           ))}
         </nav>

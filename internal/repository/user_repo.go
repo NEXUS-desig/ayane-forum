@@ -21,6 +21,10 @@ type UserRepository interface {
 	UpdatePassword(ctx context.Context, id uint64, passwordHash string) error
 	UpdateRole(ctx context.Context, id uint64, role int8) error
 	IncrementCount(ctx context.Context, tx *gorm.DB, id uint64, field string, delta int) error
+	// AddExp 原子增加经验并返回增加后的经验值（事务内调用，行锁保证并发安全）
+	AddExp(ctx context.Context, tx *gorm.DB, id uint64, delta int) (int, error)
+	// UpdateLevel 更新用户等级
+	UpdateLevel(ctx context.Context, tx *gorm.DB, id uint64, level int) error
 
 	// 历史头像
 	CreateAvatar(ctx context.Context, userID uint64, avatar string) error
@@ -125,6 +129,36 @@ func (r *userRepository) IncrementCount(ctx context.Context, tx *gorm.DB, id uin
 	}
 	return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
 		UpdateColumn(field, gorm.Expr("CASE WHEN "+field+" + ? < 0 THEN 0 ELSE "+field+" + ? END", delta, delta)).Error
+}
+
+// AddExp 原子增加经验，返回更新后的经验值。UPDATE 会持有行锁，
+// 随后的 SELECT 在事务内读到的是包含本次增加后的最新值。
+func (r *userRepository) AddExp(ctx context.Context, tx *gorm.DB, id uint64, delta int) (int, error) {
+	db := r.db
+	if tx != nil {
+		db = tx
+	}
+	res := db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+		UpdateColumn("exp", gorm.Expr("CASE WHEN exp + ? < 0 THEN 0 ELSE exp + ? END", delta, delta))
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	var exp int
+	if err := db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+		Pluck("exp", &exp).Error; err != nil {
+		return 0, err
+	}
+	return exp, nil
+}
+
+// UpdateLevel 更新用户等级（值未变化时也会执行，无副作用）。
+func (r *userRepository) UpdateLevel(ctx context.Context, tx *gorm.DB, id uint64, level int) error {
+	db := r.db
+	if tx != nil {
+		db = tx
+	}
+	return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+		UpdateColumn("level", level).Error
 }
 
 // CreateAvatar 写入一条历史头像记录（如果该 URL 已存在则跳过）

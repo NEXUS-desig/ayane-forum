@@ -67,6 +67,10 @@ func main() {
 		&model.ChatGroupMessage{},
 		&model.AuditLog{},   // Plan 9：审计日志
 		&model.UserAvatar{}, // 历史头像
+		&model.ExpLog{},     // 经验流水
+		&model.CircleMember{},
+		&model.Follow{},
+		&model.Checkin{},
 	); err != nil {
 		lg.Error("auto migrate failed", "error", err)
 		os.Exit(1)

@@ -185,7 +185,18 @@ export default function Notifications() {
               >
                 <span className="relative shrink-0">
                   {n.actor ? (
-                    <Avatar user={n.actor} size={40} />
+                    n.actor.id ? (
+                      <Link
+                        to={`/user/${n.actor.id}`}
+                        onClick={() => handleMarkRead(n)}
+                        className="block rounded-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                        aria-label={`查看 ${n.actor.nickname || n.actor.username} 的主页`}
+                      >
+                        <Avatar user={n.actor} size={40} />
+                      </Link>
+                    ) : (
+                      <Avatar user={n.actor} size={40} />
+                    )
                   ) : (
                     <span
                       className="grid h-10 w-10 place-items-center rounded-[11px]"

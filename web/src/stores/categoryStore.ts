@@ -8,6 +8,7 @@ interface CategoryState {
   loading: boolean
   error: boolean
   load: (force?: boolean) => Promise<void>
+  patchCategory: (id: number, patch: Partial<Category>) => void
 }
 
 export const useCategoryStore = create<CategoryState>((set, get) => ({
@@ -27,4 +28,8 @@ export const useCategoryStore = create<CategoryState>((set, get) => ({
       set({ loading: false })
     }
   },
+  patchCategory: (id, patch) =>
+    set((state) => ({
+      categories: state.categories.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    })),
 }))

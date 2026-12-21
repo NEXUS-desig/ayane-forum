@@ -15,6 +15,10 @@ export interface User {
   avatar: string
   avatar_color?: string
   post_count?: number
+  level?: number
+  exp?: number
+  followers_count?: number
+  following_count?: number
   role: number // 0 普通 / 1 版主 / 2 管理员
   created_at: string
   updated_at?: string
@@ -32,7 +36,7 @@ export interface Paginated<T> {
   total: number
 }
 
-// 版块
+// 版块 / 圈子
 export interface Category {
   id: number
   name: string
@@ -41,6 +45,17 @@ export interface Category {
   post_count: number
   created_at: string
   updated_at: string
+  // 圈子扩展字段
+  color?: string
+  member_count?: number
+  joined?: boolean
+}
+
+// 圈子简要信息（动态流 / 卡片）
+export interface CircleBrief {
+  id: number
+  name: string
+  color?: string
 }
 
 // 帖子
@@ -66,6 +81,110 @@ export interface Post {
   liked?: boolean // 当前用户是否已赞
   favorited?: boolean
   subscribed?: boolean
+  circle?: CircleBrief // 动态流附带圈子标签
+}
+
+// 动态流作者简要信息
+export interface FeedAuthor {
+  id: number
+  username: string
+  nickname: string
+  avatar: string
+  avatar_color?: string
+  level?: number
+}
+
+// 动态流帖子项
+export interface FeedItem extends Omit<Post, 'author'> {
+  author?: FeedAuthor
+  circle?: CircleBrief
+}
+
+// 通用分页结果（items 形式）
+export interface PageResult<T> {
+  items: T[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export type FeedScope = 'latest' | 'hot' | 'following'
+
+// 公开用户主页
+export interface PublicUser {
+  id: number
+  username: string
+  nickname: string
+  avatar: string
+  avatar_color?: string
+  signature?: string
+  role: number
+  level: number
+  exp: number
+  next_level_exp?: number
+  progress?: number
+  post_count?: number
+  followers_count: number
+  following_count: number
+  created_at: string
+}
+
+export interface UserProfileData {
+  user: PublicUser
+  is_following: boolean
+  is_self: boolean
+  stats: {
+    posts: number
+    comments: number
+    likes_received: number
+  }
+  recent_posts: Post[]
+}
+
+export interface FollowResult {
+  following: boolean
+  followers_count: number
+}
+
+// 签到 / 等级
+export interface CheckinStatus {
+  checked_in_today: boolean
+  streak: number
+  total_days: number
+  today_exp: number
+  level: number
+  exp: number
+  next_level_exp: number
+  progress: number
+}
+
+export interface CheckinResult {
+  checked_in_today: boolean
+  already: boolean
+  streak: number
+  gained_exp: number
+  level: number
+  exp: number
+  next_level_exp: number
+  progress: number
+}
+
+// 排行榜
+export type LeaderboardPeriod = 'week' | 'month' | 'all'
+
+export interface LeaderboardItem {
+  rank: number
+  user: FeedAuthor
+  exp: number
+  posts: number
+  comments: number
+  checkin_days: number
+}
+
+export interface LeaderboardData {
+  period: LeaderboardPeriod
+  items: LeaderboardItem[]
 }
 
 // 评论

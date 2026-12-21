@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -25,6 +26,8 @@ type CommentService interface {
 	ListReplies(ctx context.Context, parentID, viewerID uint64, page, size int) ([]*model.Comment, int64, error)
 	// SetAudit 注入审计服务（可选依赖，未注入则不记录审计）
 	SetAudit(audit AuditService)
+	// SetExpService 注入经验服务（可选依赖，未注入则不加经验）
+	SetExpService(exp ExpService)
 }
 
 type commentService struct {
@@ -37,11 +40,17 @@ type commentService struct {
 	notifier    Notifier
 	logger      *slog.Logger
 	audit       AuditService
+	expSvc      ExpService
 }
 
 // SetAudit 注入审计服务
 func (s *commentService) SetAudit(audit AuditService) {
 	s.audit = audit
+}
+
+// SetExpService 注入经验服务
+func (s *commentService) SetExpService(exp ExpService) {
+	s.expSvc = exp
 }
 
 // NewCommentService 创建评论服务
@@ -142,6 +151,12 @@ func (s *commentService) Create(ctx context.Context, postID, userID, parentID ui
 		// 评论者自动订阅该帖子，供通知系统使用（幂等）
 		if _, err := s.subRepo.SubscribePost(ctx, tx, userID, postID); err != nil {
 			return err
+		}
+		// 评论经验 +3（ref_id=comment_id）
+		if s.expSvc != nil {
+			if _, err := s.expSvc.AwardTx(ctx, tx, userID, 3, model.ExpReasonCommentCreate, strconv.FormatUint(c.ID, 10)); err != nil {
+				return err
+			}
 		}
 		return nil
 	})

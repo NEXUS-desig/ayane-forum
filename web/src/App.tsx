@@ -18,6 +18,9 @@ const Notifications = lazy(() => import('./pages/Notifications'))
 const Chat = lazy(() => import('./pages/Chat'))
 const Admin = lazy(() => import('./pages/Admin'))
 const NotFound = lazy(() => import('./pages/NotFound'))
+const Circles = lazy(() => import('./pages/Circles'))
+const UserProfile = lazy(() => import('./pages/UserProfile'))
+const Leaderboard = lazy(() => import('./pages/Leaderboard'))
 
 export default function App() {
   const isAuthed = useAuthStore((s) => s.isAuthed)
@@ -80,6 +83,30 @@ export default function App() {
           <Route element={<Layout />}>
             {/* 公开浏览 */}
             <Route path="/" element={<Home />} />
+            <Route
+              path="/circles"
+              element={
+                <RequireAuth>
+                  <Circles />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/leaderboard"
+              element={
+                <RequireAuth>
+                  <Leaderboard />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/user/:id"
+              element={
+                <RequireAuth>
+                  <UserProfile />
+                </RequireAuth>
+              }
+            />
             <Route path="/category/:id" element={<Category />} />
             <Route path="/post/:id" element={<PostDetail />} />
 

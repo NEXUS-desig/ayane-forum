@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"forum/internal/middleware"
 	"forum/internal/service"
 	apperr "forum/pkg/errors"
 )
@@ -118,4 +119,37 @@ func (h *CategoryHandler) Get(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": cat})
+}
+
+// JoinMembership 加入圈子（幂等）
+func (h *CategoryHandler) JoinMembership(c *gin.Context) {
+	h.toggleMembership(c, true)
+}
+
+// LeaveMembership 退出圈子（幂等）
+func (h *CategoryHandler) LeaveMembership(c *gin.Context) {
+	h.toggleMembership(c, false)
+}
+
+func (h *CategoryHandler) toggleMembership(c *gin.Context, join bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"code": apperr.ErrBadRequest.Code, "msg": "invalid id"})
+		return
+	}
+	userID := c.GetUint64(middleware.ContextUserID)
+	var count int
+	if join {
+		count, err = h.svc.Join(c.Request.Context(), id, userID)
+	} else {
+		count, err = h.svc.Leave(c.Request.Context(), id, userID)
+	}
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": gin.H{
+		"joined":       join,
+		"member_count": count,
+	}})
 }

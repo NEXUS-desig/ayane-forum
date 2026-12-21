@@ -249,12 +249,29 @@ export default function PostDetail() {
 
               <div className="flex items-center justify-between gap-4 flex-wrap pb-5 border-b border-[var(--color-border)]">
                 <div className="flex items-center gap-3 min-w-0">
-                  <Avatar user={post.author} size={40} />
+                  {post.author ? (
+                    <Link
+                      to={`/user/${post.author.id}`}
+                      className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                      aria-label={`查看 ${post.author.nickname || post.author.username} 的主页`}
+                    >
+                      <Avatar user={post.author} size={40} />
+                    </Link>
+                  ) : (
+                    <Avatar user={post.author} size={40} />
+                  )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold truncate">
-                        {post.author?.nickname || post.author?.username || '匿名'}
-                      </span>
+                      {post.author ? (
+                        <Link
+                          to={`/user/${post.author.id}`}
+                          className="text-sm font-semibold truncate transition-colors hover:text-[var(--color-primary)]"
+                        >
+                          {post.author.nickname || post.author.username || '匿名'}
+                        </Link>
+                      ) : (
+                        <span className="text-sm font-semibold truncate">匿名</span>
+                      )}
                       {post.author && (
                         <span className="tag">{ROLE_LABEL[post.author.role ?? 0]}</span>
                       )}
@@ -415,16 +432,21 @@ export default function PostDetail() {
           {post.author && (
             <div className="panel p-5">
               <div className="eyebrow-muted mb-4">// AUTHOR</div>
-              <div className="flex items-center gap-3">
+              <Link
+                to={`/user/${post.author.id}`}
+                className="group flex items-center gap-3 rounded-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+              >
                 <Avatar user={post.author} size={48} ring />
                 <div className="min-w-0">
-                  <div className="font-semibold truncate">{post.author.nickname || post.author.username}</div>
+                  <div className="font-semibold truncate transition-colors group-hover:text-[var(--color-primary)]">
+                    {post.author.nickname || post.author.username}
+                  </div>
                   <div className="mt-1 flex items-center gap-1.5">
                     <span className="eyebrow-muted">@{post.author.username}</span>
                     <span className="tag tag-primary">{ROLE_LABEL[post.author.role ?? 0]}</span>
                   </div>
                 </div>
-              </div>
+              </Link>
               {post.author.signature && (
                 <p className="mt-3.5 text-[13px] leading-relaxed text-[var(--color-text-secondary)] border-l-2 border-[var(--color-border-strong)] pl-3">
                   {post.author.signature}
@@ -595,13 +617,32 @@ function CommentItem({
   return (
     <div className="px-5 sm:px-8 py-5 border-b border-[var(--color-border)] last:border-b-0">
       <div className="flex gap-3">
-        <Avatar user={author} size={38} />
+        {author?.id ? (
+          <Link
+            to={`/user/${author.id}`}
+            className="shrink-0 self-start rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+            aria-label={`查看 ${author.nickname || author.username} 的主页`}
+          >
+            <Avatar user={author} size={38} />
+          </Link>
+        ) : (
+          <Avatar user={author} size={38} />
+        )}
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[13.5px] font-semibold">
-                {author?.nickname || author?.username || `用户 #${comment.user_id}`}
-              </span>
+              {author?.id ? (
+                <Link
+                  to={`/user/${author.id}`}
+                  className="text-[13.5px] font-semibold transition-colors hover:text-[var(--color-primary)]"
+                >
+                  {author.nickname || author.username}
+                </Link>
+              ) : (
+                <span className="text-[13.5px] font-semibold">
+                  {author?.nickname || author?.username || `用户 #${comment.user_id}`}
+                </span>
+              )}
               {author && author.role >= 1 && (
                 <span className="tag tag-primary">{ROLE_LABEL[author.role]}</span>
               )}
@@ -723,12 +764,31 @@ function CommentItem({
               ) : replies && replies.length > 0 ? (
                 replies.map((r) => (
                   <div key={r.id} className="flex gap-2.5">
-                    <Avatar user={r.author} size={28} className="mt-0.5" />
+                    {r.author?.id ? (
+                      <Link
+                        to={`/user/${r.author.id}`}
+                        className="shrink-0 self-start rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                        aria-label={`查看 ${r.author.nickname || r.author.username} 的主页`}
+                      >
+                        <Avatar user={r.author} size={28} />
+                      </Link>
+                    ) : (
+                      <Avatar user={r.author} size={28} className="mt-0.5" />
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[12.5px] font-semibold">
-                          {r.author?.nickname || r.author?.username || `用户 #${r.user_id}`}
-                        </span>
+                        {r.author?.id ? (
+                          <Link
+                            to={`/user/${r.author.id}`}
+                            className="text-[12.5px] font-semibold transition-colors hover:text-[var(--color-primary)]"
+                          >
+                            {r.author.nickname || r.author.username}
+                          </Link>
+                        ) : (
+                          <span className="text-[12.5px] font-semibold">
+                            {r.author?.nickname || r.author?.username || `用户 #${r.user_id}`}
+                          </span>
+                        )}
                         {r.author && r.author.role >= 1 && (
                           <span className="tag tag-primary">{ROLE_LABEL[r.author.role]}</span>
                         )}

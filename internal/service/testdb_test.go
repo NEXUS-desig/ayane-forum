@@ -45,6 +45,10 @@ func newTestDB(t *testing.T) *gorm.DB {
 		&model.ChatGroupMember{},
 		&model.ChatGroupMessage{},
 		&model.AuditLog{},
+		&model.ExpLog{},
+		&model.CircleMember{},
+		&model.Follow{},
+		&model.Checkin{},
 	); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}

@@ -50,3 +50,22 @@ export function formatCount(n: number): string {
   const v = (n / 10000).toFixed(1).replace(/\.0$/, '')
   return v + 'w'
 }
+
+// 从 Markdown 正文提取一段纯文本摘要（用于动态流卡片）
+export function excerptText(content: string, max = 140): string {
+  if (!content) return ''
+  const plain = content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/[*_~]{1,3}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (plain.length <= max) return plain
+  return plain.slice(0, max).trimEnd() + '…'
+}

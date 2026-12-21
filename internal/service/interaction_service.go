@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"gorm.io/gorm"
@@ -32,6 +33,9 @@ type InteractionService interface {
 	SubscribePost(ctx context.Context, userID, postID uint64) error
 	UnsubscribePost(ctx context.Context, userID, postID uint64) error
 	ListSubscribedPosts(ctx context.Context, userID uint64, page, size int) ([]*model.Post, int64, error)
+
+	// SetExpService 注入经验服务（可选依赖，未注入则不加经验）
+	SetExpService(exp ExpService)
 }
 
 type interactionService struct {
@@ -45,6 +49,12 @@ type interactionService struct {
 	userRepo    repository.UserRepository
 	notifier    Notifier
 	logger      *slog.Logger
+	expSvc      ExpService
+}
+
+// SetExpService 注入经验服务
+func (s *interactionService) SetExpService(exp ExpService) {
+	s.expSvc = exp
 }
 
 func NewInteractionService(
@@ -142,6 +152,12 @@ func (s *interactionService) LikePost(ctx context.Context, userID, postID uint64
 			if err := s.postRepo.IncrementCount(ctx, tx, postID, "like_count", 1); err != nil {
 				return err
 			}
+			// 每位点赞者首次点赞给作者 +2 经验（自赞不计；取消不扣；同一人重复点赞由唯一索引去重，ref 含点赞者 ID）
+			if userID != post.UserID && s.expSvc != nil {
+				if _, err := s.expSvc.AwardTx(ctx, tx, post.UserID, 2, model.ExpReasonPostLiked, fmt.Sprintf("%d:%d", postID, userID)); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
@@ -202,6 +218,12 @@ func (s *interactionService) LikeComment(ctx context.Context, userID, commentID 
 		if ok {
 			if err := s.commentRepo.IncrementCount(ctx, tx, commentID, "like_count", 1); err != nil {
 				return err
+			}
+			// 每位点赞者首次点赞给评论作者 +1 经验（自赞不计；取消不扣；同一人重复点赞由唯一索引去重，ref 含点赞者 ID）
+			if userID != c.UserID && s.expSvc != nil {
+				if _, err := s.expSvc.AwardTx(ctx, tx, c.UserID, 1, model.ExpReasonCommentLiked, fmt.Sprintf("%d:%d", commentID, userID)); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
