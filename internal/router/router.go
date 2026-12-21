@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -170,6 +171,15 @@ func New(deps Deps) *gin.Engine {
 
 	// 路由注册
 	r.GET("/health", health.Health)
+	// 轻量健康检查：不暴露数据库/缓存细节，供外部 uptime 监控使用
+	r.GET("/api/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	// 论坛内容需登录后浏览，整站不允许搜索引擎抓取
+	r.GET("/robots.txt", func(c *gin.Context) {
+		c.Header("Cache-Control", "public, max-age=3600")
+		c.String(http.StatusOK, "User-agent: *\nDisallow: /\n")
+	})
 
 	api := r.Group("/api")
 	{

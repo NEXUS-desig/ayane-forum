@@ -651,3 +651,25 @@ func TestCommunityAPIFlow(t *testing.T) {
 		t.Fatalf("new endpoints should require auth, got %d", code)
 	}
 }
+
+func TestHealthAndRobotsEndpoints(t *testing.T) {
+	r, _, _, _ := setupRouter(t)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"ok"`) {
+		t.Fatalf("/api/health = %d %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/robots.txt", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("/robots.txt status = %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Fatalf("/robots.txt content-type = %q", ct)
+	}
+	if !strings.Contains(w.Body.String(), "Disallow: /") {
+		t.Fatalf("/robots.txt body = %q", w.Body.String())
+	}
+}

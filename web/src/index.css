@@ -1021,6 +1021,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    min-width: 0;
+    max-width: 100%;
     padding: 40px 28px;
     background:
       radial-gradient(120% 80% at 100% 0%, var(--color-primary-soft), transparent 55%),
@@ -1754,10 +1756,13 @@
   /* ---------- 响应式 ---------- */
   @media (max-width: 1023px) {
     .auth-shell {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .auth-visual {
       display: none;
+    }
+    .auth-form {
+      max-width: min(388px, 100%);
     }
   }
 
