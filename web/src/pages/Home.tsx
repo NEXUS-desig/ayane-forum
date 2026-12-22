@@ -89,14 +89,15 @@ function GuestLanding() {
             </div>
           </div>
 
-          <div className="relative min-h-[260px] lg:min-h-[480px] overflow-hidden border-t lg:border-t-0 lg:border-l border-[var(--color-border)] bg-[#f4f4f5]">
+          <div className="relative min-h-[260px] lg:min-h-[480px] overflow-hidden border-t lg:border-t-0 lg:border-l border-[var(--color-border)] bg-[#0b0d26]">
             <img
               src="/bg2.jpg"
               alt=""
-              className="absolute inset-0 w-full h-full object-cover object-[center_30%] opacity-95 grayscale"
+              className="absolute inset-0 w-full h-full object-cover object-[center_30%] opacity-95"
             />
-            {/* 粉色 color 混合层：把蓝色系插画染成樱花粉 */}
-            <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(250,250,250,.20)_0%,rgba(250,250,250,.02)_45%,rgba(10,10,12,.74)_100%)]" />
+            {/* 蓝紫渐变罩层 */}
+            <div className="absolute inset-0 bg-[linear-gradient(145deg,rgba(30,42,120,.72)_0%,rgba(76,70,200,.34)_46%,rgba(124,58,237,.62)_100%)]" />
+            <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(11,13,38,.16)_0%,rgba(11,13,38,.06)_42%,rgba(11,13,38,.82)_100%)]" />
             <div className="absolute inset-0 grid-paper opacity-70" />
             <div className="corner-frame absolute inset-0" />
             <div className="absolute left-5 right-5 bottom-5 flex items-end justify-between gap-3">

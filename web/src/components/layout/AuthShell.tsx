@@ -16,7 +16,7 @@ export default function AuthShell({ children }: { children: ReactNode }) {
           <span>AYANE COMMUNITY</span>
         </div>
         <div className="auth-verse">
-          <div className="auth-verse__label">// SAKURA PLAYER TERMINAL</div>
+          <div className="auth-verse__label">// AZURE-VIOLET PLAYER TERMINAL</div>
           <h1>把每一次开黑、<br />每一条攻略，<br />都留在这里。</h1>
           <p>一个属于玩家的安静角落：讨论版本、分享攻略、约上队友，也记录那些不值一提但很快乐的小事。</p>
         </div>
