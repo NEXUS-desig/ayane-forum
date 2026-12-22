@@ -54,7 +54,7 @@ function GuestLanding() {
         <div className="grid lg:grid-cols-[1.05fr_0.95fr]">
           <div className="relative p-7 sm:p-11 lg:p-14 flex flex-col justify-center grid-paper">
             <div className="flex items-center gap-2.5 mb-6">
-              <span className="tag tag-primary">AYANE FORUM · 2.0</span>
+              <span className="tag tag-primary">AYANE COMMUNITY · 2.0</span>
               <span className="eyebrow-muted">玩家交流区 · EST. 2026</span>
             </div>
             <h1 className="display-title text-[34px] sm:text-[46px] lg:text-[52px] text-[var(--color-text-primary)]">
@@ -65,7 +65,7 @@ function GuestLanding() {
               <span className="text-[var(--color-primary)] sm:whitespace-nowrap">真正想聊的。</span>
             </h1>
             <p className="mt-5 text-[15px] leading-[1.8] text-[var(--color-text-secondary)] max-w-[42ch]">
-              绫音交流论坛是一个面向玩家的社区：讨论版本、分享攻略、约上队友，也记录那些不值一提但很快乐的小事。
+              绫音社区是一个面向玩家的交流社区：讨论版本、分享攻略、约上队友，也记录那些不值一提但很快乐的小事。
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link to="/register" className="btn-primary !px-5 !py-3">
@@ -89,25 +89,27 @@ function GuestLanding() {
             </div>
           </div>
 
-          <div className="relative min-h-[260px] lg:min-h-[480px] overflow-hidden border-t lg:border-t-0 lg:border-l border-[var(--color-border)] bg-[#071120]">
+          <div className="relative min-h-[260px] lg:min-h-[480px] overflow-hidden border-t lg:border-t-0 lg:border-l border-[var(--color-border)] bg-[#fde7f0]">
             <img
               src="/bg2.jpg"
               alt=""
-              className="absolute inset-0 w-full h-full object-cover object-[center_30%] opacity-90"
+              className="absolute inset-0 w-full h-full object-cover object-[center_30%] opacity-95"
             />
-            <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(5,14,29,.25)_0%,rgba(5,14,29,.05)_45%,rgba(5,14,29,.92)_100%)]" />
+            {/* 粉色 color 混合层：把蓝色系插画染成樱花粉 */}
+            <div className="absolute inset-0 bg-[#f472b6] mix-blend-color opacity-80" />
+            <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(255,241,247,.30)_0%,rgba(255,241,247,.08)_45%,rgba(136,19,60,.82)_100%)]" />
             <div className="absolute inset-0 grid-paper opacity-70" />
             <div className="corner-frame absolute inset-0" />
             <div className="absolute left-5 right-5 bottom-5 flex items-end justify-between gap-3">
               <div>
-                <div className="font-mono text-[10px] tracking-[0.22em] text-[#9ccaff]">// SIGNAL LOCKED</div>
+                <div className="font-mono text-[10px] tracking-[0.22em] text-[#ffd0e2]">// SIGNAL LOCKED</div>
                 <div className="mt-1.5 font-display text-lg font-extrabold text-white tracking-tight">
-                  绫音交流论坛
+                  绫音社区
                 </div>
               </div>
-              <div className="hidden sm:flex flex-col items-end gap-1 font-mono text-[10px] tracking-widest text-white/60">
+              <div className="hidden sm:flex flex-col items-end gap-1 font-mono text-[10px] tracking-widest text-white/70">
                 <span>OPEN CHANNEL</span>
-                <span className="text-[var(--color-accent)]">1171 · ONLINE</span>
+                <span className="text-[#ffd0e2]">1171 · ONLINE</span>
               </div>
             </div>
           </div>

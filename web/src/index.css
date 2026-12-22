@@ -1,39 +1,39 @@
 @import "tailwindcss";
 
 /* =========================================================
-   绫音交流论坛 — AYANE FORUM
-   Design language: "Kivotos Terminal"
-   冰蓝纸面 / 深海藏青 / 天空蓝信号色 / 少量光环黄
+   绫音社区 — AYANE COMMUNITY
+   Design language: "Sakura Paper"
+   樱花粉纸面 / 玫瑰深粉信号色 / 暖杏点缀
    细边框、几何标尺、编号标签；不使用紫色渐变与玻璃拟态。
    ========================================================= */
 
 @theme {
-  /* 深色（默认）：深海藏青 */
-  --color-bg-base: #070d18;
-  --color-bg-surface: #0c1526;
-  --color-bg-raised: #111d33;
-  --color-bg-hover: #162540;
-  --color-bg-secondary: #0f1a2d;
+  /* 深色（可选）：梅子粉调深色 */
+  --color-bg-base: #1a1016;
+  --color-bg-surface: #24161e;
+  --color-bg-raised: #2d1b25;
+  --color-bg-hover: #3b2231;
+  --color-bg-secondary: #21141b;
 
-  --color-primary: #4c9bff;
-  --color-primary-hover: #72b2ff;
-  --color-primary-glow: #9ccaff;
-  --color-primary-soft: rgba(76, 155, 255, 0.14);
-  --color-on-primary: #041226;
+  --color-primary: #f472b6;
+  --color-primary-hover: #f9a8d4;
+  --color-primary-glow: #fbcfe8;
+  --color-primary-soft: rgba(244, 114, 182, 0.16);
+  --color-on-primary: #2a0f1c;
 
-  --color-accent: #ffc84a;
-  --color-accent-soft: rgba(255, 200, 74, 0.14);
-  --color-accent-online: #43d99b;
+  --color-accent: #ffb86b;
+  --color-accent-soft: rgba(255, 184, 107, 0.16);
+  --color-accent-online: #4ade80;
 
-  --color-danger: #ff6b78;
-  --color-danger-soft: rgba(255, 107, 120, 0.12);
-  --color-warning: #ffc84a;
+  --color-danger: #fb7185;
+  --color-danger-soft: rgba(251, 113, 133, 0.14);
+  --color-warning: #fbbf24;
 
-  --color-text-primary: #edf4ff;
-  --color-text-secondary: #9fb3cf;
-  --color-text-muted: #7590b0;
-  --color-border: #1d2f4b;
-  --color-border-strong: #2b4367;
+  --color-text-primary: #fdf2f7;
+  --color-text-secondary: #d9b9c8;
+  --color-text-muted: #b390a1;
+  --color-border: #3d2433;
+  --color-border-strong: #5a3449;
 
   --font-sans: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC",
     "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
@@ -42,52 +42,52 @@
   --font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono",
     monospace;
 
-  --shadow-glow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.02), 0 14px 34px -24px rgba(0, 0, 0, 0.7);
+  --shadow-glow-sm: 0 1px 2px rgba(26, 8, 18, 0.35);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03), 0 14px 34px -24px rgba(0, 0, 0, 0.65);
   --max-width-content: 82rem;
   --radius-card: 16px;
 }
 
 @layer base {
   :root {
-    --grid-line: rgba(76, 155, 255, 0.055);
-    --scroll-thumb: #223553;
-    --selection: rgba(76, 155, 255, 0.3);
+    --grid-line: rgba(244, 114, 182, 0.06);
+    --scroll-thumb: #4a2c3d;
+    --selection: rgba(244, 114, 182, 0.32);
     color-scheme: dark;
   }
 
-  /* 浅色：冰蓝纸面、藏青文字 */
+  /* 浅色（默认）：樱花粉纸面、梅子炭文字 */
   :root.light {
-    --color-bg-base: #eef4fb;
+    --color-bg-base: #fdf5f8;
     --color-bg-surface: #ffffff;
-    --color-bg-raised: #f4f8fe;
-    --color-bg-hover: #e9f1fc;
-    --color-bg-secondary: #f2f7fd;
+    --color-bg-raised: #fff7fa;
+    --color-bg-hover: #fdeef4;
+    --color-bg-secondary: #fbf0f5;
 
-    --color-primary: #176fd0;
-    --color-primary-hover: #125db4;
-    --color-primary-glow: #0f55a3;
-    --color-primary-soft: rgba(23, 111, 208, 0.1);
+    --color-primary: #be185d;
+    --color-primary-hover: #9d174d;
+    --color-primary-glow: #9d174d;
+    --color-primary-soft: rgba(236, 72, 153, 0.12);
     --color-on-primary: #ffffff;
 
-    --color-accent: #9a6800;
-    --color-accent-soft: rgba(235, 165, 0, 0.15);
-    --color-accent-online: #0a7a50;
+    --color-accent: #b45309;
+    --color-accent-soft: rgba(244, 162, 97, 0.18);
+    --color-accent-online: #0f8f6a;
 
-    --color-danger: #c62f40;
-    --color-danger-soft: rgba(198, 47, 64, 0.09);
-    --color-warning: #946000;
+    --color-danger: #be123c;
+    --color-danger-soft: rgba(190, 18, 60, 0.09);
+    --color-warning: #b45309;
 
-    --color-text-primary: #0f2038;
-    --color-text-secondary: #4c6482;
-    --color-text-muted: #5f7590;
-    --color-border: #d5e1f0;
-    --color-border-strong: #b4c8e1;
+    --color-text-primary: #3a2630;
+    --color-text-secondary: #69495a;
+    --color-text-muted: #7d5f6e;
+    --color-border: #f3dbe5;
+    --color-border-strong: #e8bfd0;
 
-    --grid-line: rgba(31, 122, 224, 0.07);
-    --scroll-thumb: #c3d3e8;
-    --selection: rgba(31, 122, 224, 0.2);
-    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9), 0 16px 40px -30px rgba(20, 50, 90, 0.35);
+    --grid-line: rgba(219, 39, 119, 0.06);
+    --scroll-thumb: #ecc9d8;
+    --selection: rgba(249, 168, 212, 0.5);
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9), 0 16px 40px -30px rgba(190, 24, 93, 0.28);
     color-scheme: light;
   }
 
@@ -927,26 +927,29 @@
   .auth-visual {
     position: relative;
     overflow: hidden;
-    background-color: #071120;
+    background-color: #fde7f0;
+    /* 三层：粉色柔光罩 + 粉色 color 混合层（把蓝色系插画染成樱花粉）+ 插画本身 */
     background-image:
-      linear-gradient(155deg, rgba(5, 15, 31, 0.95) 8%, rgba(7, 24, 48, 0.55) 52%, rgba(5, 14, 29, 0.94) 100%),
+      linear-gradient(155deg, rgba(255, 241, 247, 0.62) 8%, rgba(249, 168, 212, 0.24) 52%, rgba(252, 231, 243, 0.78) 100%),
+      linear-gradient(#f472b6, #f472b6),
       url("/bg2.jpg");
     background-size: cover;
     background-position: center 28%;
+    background-blend-mode: normal, color, normal;
     border-right: 1px solid var(--color-border);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     padding: 40px 44px;
-    color: #edf4ff;
+    color: #5b1f3f;
   }
   .auth-visual::after {
     content: "";
     position: absolute;
     inset: 0;
     background-image:
-      linear-gradient(rgba(76, 155, 255, 0.08) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(76, 155, 255, 0.08) 1px, transparent 1px);
+      linear-gradient(rgba(219, 39, 119, 0.08) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(219, 39, 119, 0.08) 1px, transparent 1px);
     background-size: 32px 32px;
     mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.5), transparent 65%);
     pointer-events: none;
@@ -969,7 +972,7 @@
     font-size: 10px;
     opacity: 0.7;
     letter-spacing: 0.14em;
-    border-left: 1px solid rgba(255, 255, 255, 0.24);
+    border-left: 1px solid rgba(190, 24, 93, 0.28);
     padding-left: 12px;
   }
   .auth-verse {
@@ -984,7 +987,7 @@
     font-size: 10px;
     letter-spacing: 0.24em;
     text-transform: uppercase;
-    color: #8ec6ff;
+    color: #be185d;
     margin-bottom: 18px;
   }
   .auth-verse h1 {
@@ -999,7 +1002,7 @@
     margin-top: 18px;
     font-size: 14px;
     line-height: 1.8;
-    color: rgba(226, 239, 255, 0.72);
+    color: rgba(91, 31, 63, 0.78);
     max-width: 34ch;
   }
   .auth-meta {
@@ -1012,8 +1015,8 @@
     font-family: var(--font-mono);
     font-size: 10px;
     letter-spacing: 0.12em;
-    color: rgba(226, 239, 255, 0.48);
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    color: rgba(91, 31, 63, 0.6);
+    border-top: 1px solid rgba(190, 24, 93, 0.22);
     padding-top: 16px;
   }
   .auth-panel {
@@ -1217,7 +1220,7 @@
     border: 1px solid var(--color-border);
     border-radius: 12px;
     overflow-x: auto;
-    background: #0a1322 !important;
+    background: #2a1622 !important;
   }
   .md-body pre code {
     display: block;
@@ -1226,7 +1229,7 @@
     padding: 16px !important;
     font-size: 13px;
     line-height: 1.7;
-    color: #dbe9ff;
+    color: #fbe4ef;
   }
   .md-body img {
     max-width: 100%;
@@ -1431,7 +1434,7 @@
     position: fixed;
     inset: 0;
     z-index: 60;
-    background: color-mix(in srgb, #02070f 72%, transparent);
+    background: color-mix(in srgb, #2a1420 68%, transparent);
     display: flex;
     align-items: center;
     justify-content: center;

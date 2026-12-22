@@ -76,7 +76,7 @@ export default function Captcha({
           ) : captcha ? (
             <>
               <img src={captcha.image} alt="图形验证码" className="w-full h-full object-cover" />
-              <span className="absolute inset-0 bg-[var(--color-bg-base)]/70 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1 text-[11px] text-white">
+              <span className="absolute inset-0 bg-[var(--color-bg-base)]/70 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1 text-[11px] text-[var(--color-text-primary)]">
                 <Icon name="refresh" className="w-3.5 h-3.5" />
                 换一张
               </span>

@@ -29,7 +29,7 @@ export default function NotFound() {
             </button>
           </div>
           <div className="mt-8 font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--color-text-muted)]">
-            ERR_ROUTE_NO_MATCH · AYANE FORUM
+            ERR_ROUTE_NO_MATCH · AYANE COMMUNITY
           </div>
         </div>
       </div>

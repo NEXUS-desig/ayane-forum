@@ -4,11 +4,11 @@ export type Theme = 'dark' | 'light'
 
 const THEME_KEY = 'forum-theme'
 
-// 从 localStorage 读取初始主题（默认 dark）
+// 从 localStorage 读取初始主题（默认 light：粉白樱花主题）
 function getInitialTheme(): Theme {
-  if (typeof window === 'undefined') return 'dark'
+  if (typeof window === 'undefined') return 'light'
   const saved = localStorage.getItem(THEME_KEY)
-  return saved === 'light' ? 'light' : 'dark'
+  return saved === 'dark' ? 'dark' : 'light'
 }
 
 // 将主题同步到 <html> class 和 localStorage
@@ -23,7 +23,7 @@ function applyTheme(theme: Theme) {
   localStorage.setItem(THEME_KEY, theme)
   // 同步移动端浏览器地址栏 / 状态栏颜色
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', theme === 'light' ? '#eef4fb' : '#0c1526')
+  if (meta) meta.setAttribute('content', theme === 'light' ? '#fdf5f8' : '#24161e')
 }
 
 interface UiState {

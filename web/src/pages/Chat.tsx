@@ -350,7 +350,7 @@ export default function Chat() {
     try {
       const res = await groupApi.create({
         name: newGroupName.trim(),
-        avatar_color: '#2f8cff',
+        avatar_color: '#ec4899',
         description: newGroupDesc.trim(),
       })
       setShowNewGroup(false)

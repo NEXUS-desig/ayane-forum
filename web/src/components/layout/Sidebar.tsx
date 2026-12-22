@@ -81,7 +81,7 @@ export default function Sidebar() {
             发布新帖
           </Link>
           <div className="mt-3 px-1 flex items-center justify-between eyebrow-muted">
-            <span>AYANE FORUM</span>
+            <span>AYANE COMMUNITY</span>
             <span className="flex items-center gap-1.5 text-[var(--color-accent-online)]" aria-hidden>
               <span className="dot" />
               ONLINE
