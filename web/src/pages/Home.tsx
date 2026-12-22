@@ -89,27 +89,27 @@ function GuestLanding() {
             </div>
           </div>
 
-          <div className="relative min-h-[260px] lg:min-h-[480px] overflow-hidden border-t lg:border-t-0 lg:border-l border-[var(--color-border)] bg-[#fde7f0]">
+          <div className="relative min-h-[260px] lg:min-h-[480px] overflow-hidden border-t lg:border-t-0 lg:border-l border-[var(--color-border)] bg-[#f6eef2]">
             <img
               src="/bg2.jpg"
               alt=""
               className="absolute inset-0 w-full h-full object-cover object-[center_30%] opacity-95"
             />
             {/* 粉色 color 混合层：把蓝色系插画染成樱花粉 */}
-            <div className="absolute inset-0 bg-[#f472b6] mix-blend-color opacity-80" />
-            <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(255,241,247,.30)_0%,rgba(255,241,247,.08)_45%,rgba(136,19,60,.82)_100%)]" />
+            <div className="absolute inset-0 bg-[#f9a8d4] mix-blend-color opacity-45" />
+            <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(255,250,252,.22)_0%,rgba(255,250,252,.04)_45%,rgba(90,34,56,.62)_100%)]" />
             <div className="absolute inset-0 grid-paper opacity-70" />
             <div className="corner-frame absolute inset-0" />
             <div className="absolute left-5 right-5 bottom-5 flex items-end justify-between gap-3">
               <div>
-                <div className="font-mono text-[10px] tracking-[0.22em] text-[#ffd0e2]">// SIGNAL LOCKED</div>
+                <div className="font-mono text-[10px] tracking-[0.22em] text-[#ffe4ef]">// SIGNAL LOCKED</div>
                 <div className="mt-1.5 font-display text-lg font-extrabold text-white tracking-tight">
                   绫音社区
                 </div>
               </div>
               <div className="hidden sm:flex flex-col items-end gap-1 font-mono text-[10px] tracking-widest text-white/70">
                 <span>OPEN CHANNEL</span>
-                <span className="text-[#ffd0e2]">1171 · ONLINE</span>
+                <span className="text-[#ffe4ef]">1171 · ONLINE</span>
               </div>
             </div>
           </div>

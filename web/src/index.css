@@ -9,16 +9,16 @@
 
 @theme {
   /* 深色（可选）：梅子粉调深色 */
-  --color-bg-base: #1a1016;
-  --color-bg-surface: #24161e;
-  --color-bg-raised: #2d1b25;
-  --color-bg-hover: #3b2231;
-  --color-bg-secondary: #21141b;
+  --color-bg-base: #17141a;
+  --color-bg-surface: #201c24;
+  --color-bg-raised: #29242e;
+  --color-bg-hover: #342d3a;
+  --color-bg-secondary: #1c1820;
 
-  --color-primary: #f472b6;
-  --color-primary-hover: #f9a8d4;
-  --color-primary-glow: #fbcfe8;
-  --color-primary-soft: rgba(244, 114, 182, 0.16);
+  --color-primary: #e879a8;
+  --color-primary-hover: #f4a3c6;
+  --color-primary-glow: #f8c8dc;
+  --color-primary-soft: rgba(232, 121, 168, 0.12);
   --color-on-primary: #2a0f1c;
 
   --color-accent: #ffb86b;
@@ -29,11 +29,11 @@
   --color-danger-soft: rgba(251, 113, 133, 0.14);
   --color-warning: #fbbf24;
 
-  --color-text-primary: #fdf2f7;
-  --color-text-secondary: #d9b9c8;
-  --color-text-muted: #b390a1;
-  --color-border: #3d2433;
-  --color-border-strong: #5a3449;
+  --color-text-primary: #f7f3f6;
+  --color-text-secondary: #c9bcc4;
+  --color-text-muted: #a4959f;
+  --color-border: #322a36;
+  --color-border-strong: #4a3d4f;
 
   --font-sans: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC",
     "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
@@ -50,44 +50,44 @@
 
 @layer base {
   :root {
-    --grid-line: rgba(244, 114, 182, 0.06);
-    --scroll-thumb: #4a2c3d;
-    --selection: rgba(244, 114, 182, 0.32);
+    --grid-line: rgba(232, 121, 168, 0.045);
+    --scroll-thumb: #463a4b;
+    --selection: rgba(232, 121, 168, 0.28);
     color-scheme: dark;
   }
 
   /* 浅色（默认）：樱花粉纸面、梅子炭文字 */
   :root.light {
-    --color-bg-base: #fdf5f8;
+    --color-bg-base: #faf8f9;
     --color-bg-surface: #ffffff;
-    --color-bg-raised: #fff7fa;
-    --color-bg-hover: #fdeef4;
-    --color-bg-secondary: #fbf0f5;
+    --color-bg-raised: #fcfbfc;
+    --color-bg-hover: #f7f0f3;
+    --color-bg-secondary: #f8f4f6;
 
-    --color-primary: #be185d;
-    --color-primary-hover: #9d174d;
-    --color-primary-glow: #9d174d;
-    --color-primary-soft: rgba(236, 72, 153, 0.12);
+    --color-primary: #c2255c;
+    --color-primary-hover: #a61e4d;
+    --color-primary-glow: #a61e4d;
+    --color-primary-soft: rgba(214, 51, 108, 0.08);
     --color-on-primary: #ffffff;
 
     --color-accent: #b45309;
-    --color-accent-soft: rgba(244, 162, 97, 0.18);
+    --color-accent-soft: rgba(244, 162, 97, 0.16);
     --color-accent-online: #0f8f6a;
 
     --color-danger: #be123c;
-    --color-danger-soft: rgba(190, 18, 60, 0.09);
+    --color-danger-soft: rgba(190, 18, 60, 0.08);
     --color-warning: #b45309;
 
-    --color-text-primary: #3a2630;
-    --color-text-secondary: #69495a;
-    --color-text-muted: #7d5f6e;
-    --color-border: #f3dbe5;
-    --color-border-strong: #e8bfd0;
+    --color-text-primary: #2f2a2e;
+    --color-text-secondary: #5d5560;
+    --color-text-muted: #776e7a;
+    --color-border: #ebe3e7;
+    --color-border-strong: #d9c7d0;
 
-    --grid-line: rgba(219, 39, 119, 0.06);
-    --scroll-thumb: #ecc9d8;
-    --selection: rgba(249, 168, 212, 0.5);
-    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9), 0 16px 40px -30px rgba(190, 24, 93, 0.28);
+    --grid-line: rgba(194, 37, 92, 0.04);
+    --scroll-thumb: #e3d5dc;
+    --selection: rgba(244, 182, 208, 0.45);
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9), 0 16px 40px -30px rgba(60, 30, 45, 0.22);
     color-scheme: light;
   }
 
@@ -927,11 +927,11 @@
   .auth-visual {
     position: relative;
     overflow: hidden;
-    background-color: #fde7f0;
-    /* 三层：粉色柔光罩 + 粉色 color 混合层（把蓝色系插画染成樱花粉）+ 插画本身 */
+    background-color: #fbeef4;
+    /* 三层：轻柔白罩 + 淡粉 color 混合层（把蓝色系插画染成淡樱粉）+ 插画本身 */
     background-image:
-      linear-gradient(155deg, rgba(255, 241, 247, 0.62) 8%, rgba(249, 168, 212, 0.24) 52%, rgba(252, 231, 243, 0.78) 100%),
-      linear-gradient(#f472b6, #f472b6),
+      linear-gradient(155deg, rgba(255, 250, 252, 0.72) 8%, rgba(252, 231, 243, 0.30) 52%, rgba(255, 246, 250, 0.82) 100%),
+      linear-gradient(#f9a8d4, #f9a8d4),
       url("/bg2.jpg");
     background-size: cover;
     background-position: center 28%;
@@ -941,7 +941,7 @@
     flex-direction: column;
     justify-content: space-between;
     padding: 40px 44px;
-    color: #5b1f3f;
+    color: #4a2c3a;
   }
   .auth-visual::after {
     content: "";
@@ -972,7 +972,7 @@
     font-size: 10px;
     opacity: 0.7;
     letter-spacing: 0.14em;
-    border-left: 1px solid rgba(190, 24, 93, 0.28);
+    border-left: 1px solid rgba(194, 37, 92, 0.2);
     padding-left: 12px;
   }
   .auth-verse {
@@ -987,7 +987,7 @@
     font-size: 10px;
     letter-spacing: 0.24em;
     text-transform: uppercase;
-    color: #be185d;
+    color: #a61e4d;
     margin-bottom: 18px;
   }
   .auth-verse h1 {
@@ -1002,7 +1002,7 @@
     margin-top: 18px;
     font-size: 14px;
     line-height: 1.8;
-    color: rgba(91, 31, 63, 0.78);
+    color: rgba(74, 44, 58, 0.72);
     max-width: 34ch;
   }
   .auth-meta {
@@ -1015,8 +1015,8 @@
     font-family: var(--font-mono);
     font-size: 10px;
     letter-spacing: 0.12em;
-    color: rgba(91, 31, 63, 0.6);
-    border-top: 1px solid rgba(190, 24, 93, 0.22);
+    color: rgba(74, 44, 58, 0.55);
+    border-top: 1px solid rgba(194, 37, 92, 0.16);
     padding-top: 16px;
   }
   .auth-panel {

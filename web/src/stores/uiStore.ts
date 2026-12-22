@@ -23,7 +23,7 @@ function applyTheme(theme: Theme) {
   localStorage.setItem(THEME_KEY, theme)
   // 同步移动端浏览器地址栏 / 状态栏颜色
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', theme === 'light' ? '#fdf5f8' : '#24161e')
+  if (meta) meta.setAttribute('content', theme === 'light' ? '#faf8f9' : '#201c24')
 }
 
 interface UiState {
