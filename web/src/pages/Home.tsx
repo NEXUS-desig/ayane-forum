@@ -93,9 +93,8 @@ function GuestLanding() {
             <img
               src="/bg2.jpg"
               alt=""
-              className="absolute inset-0 w-full h-full object-cover object-[center_30%] opacity-95 grayscale"
+              className="absolute inset-0 w-full h-full object-cover object-[center_30%] opacity-95"
             />
-            {/* 粉色 color 混合层：把蓝色系插画染成樱花粉 */}
             <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(250,250,250,.20)_0%,rgba(250,250,250,.02)_45%,rgba(10,10,12,.74)_100%)]" />
             <div className="absolute inset-0 grid-paper opacity-70" />
             <div className="corner-frame absolute inset-0" />

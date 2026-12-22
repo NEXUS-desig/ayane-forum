@@ -928,13 +928,12 @@
     position: relative;
     overflow: hidden;
     background-color: #f4f4f5;
-    /* 黑白：白罩 + 插画，整块灰度化（filter: grayscale） */
+    /* 白罩 + 插画：保留插画原本的颜色，只用半透明白罩压低对比度 */
     background-image:
-      linear-gradient(155deg, rgba(255, 255, 255, 0.78) 8%, rgba(244, 244, 245, 0.30) 52%, rgba(250, 250, 250, 0.86) 100%),
+      linear-gradient(155deg, rgba(255, 255, 255, 0.72) 8%, rgba(244, 244, 245, 0.22) 52%, rgba(250, 250, 250, 0.82) 100%),
       url("/bg2.jpg");
     background-size: cover;
     background-position: center 28%;
-    filter: grayscale(1);
     border-right: 1px solid var(--color-border);
     display: flex;
     flex-direction: column;
