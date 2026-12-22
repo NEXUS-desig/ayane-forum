@@ -1,6 +1,6 @@
 import type { User } from '../types'
 
-const PALETTE = ['#db2777', '#e0558f', '#c2410c', '#be185d', '#9333ea', '#e11d48', '#7c3aed']
+const PALETTE = ['#18181b', '#3f3f46', '#52525b', '#71717a', '#27272a', '#a1a1aa', '#404040']
 
 export function userColor(user?: Partial<User> | null): string {
   if (user?.avatar_color && /^#[0-9a-fA-F]{3,8}$/.test(user.avatar_color)) return user.avatar_color

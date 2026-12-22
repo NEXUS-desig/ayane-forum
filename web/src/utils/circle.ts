@@ -1,4 +1,4 @@
-const CIRCLE_PALETTE = ['#db2777', '#e11d48', '#d97706', '#be185d', '#9333ea', '#ea580c', '#c026d3']
+const CIRCLE_PALETTE = ['#18181b', '#3f3f46', '#52525b', '#27272a', '#71717a', '#404040', '#a1a1aa']
 
 /** 圈子主题色：优先使用接口返回的十六进制色，否则按 id/name 稳定生成。 */
 export function circleColor(color?: string | null, seed?: number | string): string {
