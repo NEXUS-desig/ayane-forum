@@ -3,7 +3,7 @@ import toast from 'react-hot-toast'
 import { tokenUtil } from '../utils/token'
 
 const request = axios.create({
-  baseURL: '/api',
+  baseURL: '/forum/api',
   timeout: 15000,
 })
 
@@ -30,8 +30,8 @@ request.interceptors.response.use(
       if (tokenUtil.get() && !isAuthAttempt) {
         tokenUtil.clear()
         toast.error('登录已过期，请重新登录')
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login'
+        if (!window.location.pathname.endsWith('/login')) {
+          window.location.href = '/forum/login'
         }
       } else {
         toast.error(msg)

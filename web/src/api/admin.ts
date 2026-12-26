@@ -18,7 +18,7 @@ export const adminApi = {
 // 备份下载需要 Authorization 头，不能用裸 <a href>，先 fetch 成 blob。
 export async function downloadBackup(name: string): Promise<void> {
   const token = tokenUtil.get()
-  const resp = await fetch(`/api/backups/${encodeURIComponent(name)}`, {
+  const resp = await fetch(`/forum/api/backups/${encodeURIComponent(name)}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
   if (!resp.ok) {

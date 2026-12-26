@@ -57,7 +57,7 @@ export default function App() {
   if (hydrating) return <PageLoading />
 
   return (
-    <BrowserRouter>
+    <BrowserRouter basename="/forum">
       <ScrollToTop />
       <Suspense fallback={<PageLoading label="载入页面" />}>
         <Routes>

@@ -91,7 +91,7 @@ function GuestLanding() {
 
           <div className="relative min-h-[260px] lg:min-h-[480px] overflow-hidden border-t lg:border-t-0 lg:border-l border-[var(--color-border)] bg-[#f4f4f5]">
             <img
-              src="/bg2.jpg"
+              src={`${import.meta.env.BASE_URL}bg2.jpg`}
               alt=""
               className="absolute inset-0 w-full h-full object-cover object-[center_30%] opacity-95"
             />
