@@ -211,4 +211,4 @@ smtp:                  # 邮箱验证码注册功能依赖此段
 
 ## 许可证
 
-私有项目。
+本项目以 [MIT 许可证](LICENSE) 开源，Copyright (c) 2026 NEXUS-desig。
